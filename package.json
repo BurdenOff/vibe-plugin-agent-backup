@@ -8,7 +8,7 @@
   },
   "scripts": {
     "build": "bun build ./src/index.ts --outdir ./dist --target bun --minify-syntax --minify-whitespace --external elysia --external @opentui/core && tsc -p tsconfig.build.json",
-    "lint": "eslint .",
+    "lint": "bun lint",
     "format": "bun fmt",
     "format:check": "bun fmt --check",
     "type:check": "boff gate -- bun check --no-pretty",
@@ -40,12 +40,12 @@
     "@vibecontrols/plugin-sdk": "2026.1225.3"
   },
   "devDependencies": {
-    "@burdenoff/toolchain": "2026.1107.14",
-    "@types/bun": "^1.4.4",
+    "@burdenoff/toolchain": "2026.1224.6",
+    "@types/bun": "^1.5.0",
     "commander": "^15.0.0",
     "elysia": "^1.4.30",
     "eslint": "^9.39.5",
-    "knip": "^6.44.1",
+    "knip": "^6.49.0",
     "rimraf": "^6.1.4",
     "typescript": "6.0.3"
   },
@@ -93,7 +93,7 @@
   "bugs": {
     "url": "https://github.com/BurdenOff/vibe-plugin-agent-backup/issues"
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.5.0",
   "boff": {
     "type": "plugin",
     "sanity": {

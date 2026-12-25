@@ -2,7 +2,10 @@ import { readFileSync, writeFileSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { BoundLogger } from "@vibecontrols/plugin-sdk";
 import type { AgentHostServices, StorageTarget } from "../types.js";
-import { WorkspaceFilesError } from "./workspace-errors.js";
+import {
+  StorageTargetNotReadyError,
+  WorkspaceFilesError,
+} from "./workspace-errors.js";
 
 const LOG_SOURCE = "backup:wspace-target";
 const BACKUP_FOLDER_HIERARCHY = ["backups", "vibecontrols", "agents"];
@@ -66,7 +69,7 @@ export class WspaceStorageTarget implements StorageTarget {
 
   private requireGateway(): void {
     if (!this.hostServices.isGatewayConfigured())
-      throw new Error(
+      throw new StorageTargetNotReadyError(
         "This agent is not linked to a workspace, so it cannot store backups in workspace files. Run 'vibe setup' to link it, or switch the backup storage target to Custom S3.",
       );
   }

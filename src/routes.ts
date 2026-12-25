@@ -7,6 +7,7 @@ import type {
 } from "./types.js";
 import { BackupService } from "./backup-service.js";
 import { BackupScheduler } from "./scheduler.js";
+import { isActionableBackupError } from "./storage/workspace-errors.js";
 
 /**
  * Per-profile runtime state for the backup plugin.
@@ -128,7 +129,7 @@ export function createBackupRoutes(
     )
     .post(
       "/run",
-      async ({ query }) => {
+      async ({ query, set }) => {
         const { svc } = runtime.ensureInit(deps);
         try {
           return {
@@ -136,9 +137,13 @@ export function createBackupRoutes(
             backup: await svc.runBackup(query.force === "true"),
           };
         } catch (err) {
-          // Answer with the reason instead of a bare 500, so the CLI and the
-          // web app's Backup tab show what failed and what to do next
-          // (BOFF-33915). The web app reads `error` from a 200 answer.
+          // Answer with the reason as JSON instead of a bare error page, so
+          // the CLI and the web app's Backup tab show what failed and what to
+          // do next (BOFF-33915). An expected, explained failure (the
+          // workspace refused or is unavailable, the agent is not linked) is a
+          // 200 the Backup tab reads `error` from; anything else stays a 500
+          // so monitoring still sees it. runBackup has already logged it.
+          if (!isActionableBackupError(err)) set.status = 500;
           return {
             ok: false,
             backup: null,

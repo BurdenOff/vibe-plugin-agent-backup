@@ -34,7 +34,23 @@ export function classifyWorkspaceFilesFailure(
 }
 
 /** The longest piece of an unrecognised cause that goes into the message. */
-const MAX_CAUSE_LENGTH = 60;
+const MAX_CAUSE_LENGTH = 50;
+/**
+ * The longest step description that goes into the message. Steps can carry a
+ * folder name (the agent's name), which has no length limit of its own.
+ */
+const MAX_ACTION_LENGTH = 60;
+/** What the web app's Backup tab shows of an error. */
+export const MAX_MESSAGE_LENGTH = 200;
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+/** The HTTP status the gateway client appends as ` (<status>)`, when there is one. */
+function statusOf(raw: string): string | null {
+  return /\((\d{3})\)\s*$/.exec(raw)?.[1] ?? null;
+}
 
 function messageOf(cause: unknown): string {
   if (cause instanceof Error) return cause.message;
@@ -48,9 +64,7 @@ function shortCause(raw: string): string {
     .replace(/^Gateway request failed at \S+:\s+/i, "")
     .replace(/\.$/, "")
     .trim();
-  return text.length > MAX_CAUSE_LENGTH
-    ? `${text.slice(0, MAX_CAUSE_LENGTH - 1)}…`
-    : text;
+  return clip(text, MAX_CAUSE_LENGTH);
 }
 
 function describeFailure(
@@ -58,15 +72,18 @@ function describeFailure(
   failure: WorkspaceFilesFailure,
   raw: string,
 ): string {
+  const step = clip(action, MAX_ACTION_LENGTH);
+  const status = statusOf(raw);
+  const code = status ? ` (${status})` : "";
   switch (failure) {
     case "permission":
-      return `Could not ${action}: the workspace refused this agent's credentials (403). Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
+      return `Could not ${step}: the workspace refused this agent's credentials${code}. Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
     case "unauthenticated":
-      return `Could not ${action}: the workspace did not accept this agent's credentials (401). Run 'vibe setup' to link the agent again.`;
+      return `Could not ${step}: the workspace did not accept this agent's credentials${code}. Run 'vibe setup' to link the agent again.`;
     case "unavailable":
-      return `Could not ${action}: workspace files is unavailable (${shortCause(raw)}). Check the agent's network, then retry in a minute.`;
+      return `Could not ${step}: workspace files is unavailable (${shortCause(raw)}). Check the network, then retry.`;
     case "other":
-      return `Could not ${action}: ${shortCause(raw)}. Retry; if it keeps failing, see 'vibe logs'.`;
+      return `Could not ${step}: ${shortCause(raw)}. Retry; if it keeps failing, see 'vibe logs'.`;
   }
 }
 
@@ -78,9 +95,29 @@ export class WorkspaceFilesError extends Error {
   constructor(action: string, cause: unknown) {
     const raw = messageOf(cause).trim() || "unknown error";
     const failure = classifyWorkspaceFilesFailure(raw);
-    super(describeFailure(action, failure, raw));
+    // The parts are clipped so the whole message fits; this is the last guard.
+    super(clip(describeFailure(action, failure, raw), MAX_MESSAGE_LENGTH));
     this.name = "WorkspaceFilesError";
     this.failure = failure;
     this.detail = raw;
   }
+}
+
+/**
+ * The chosen storage target cannot be used at all (for example the agent was
+ * never linked). The message already says what to do.
+ */
+export class StorageTargetNotReadyError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "StorageTargetNotReadyError";
+  }
+}
+
+/** True for the expected failures whose message tells the person what to do. */
+export function isActionableBackupError(err: unknown): boolean {
+  return (
+    err instanceof WorkspaceFilesError ||
+    err instanceof StorageTargetNotReadyError
+  );
 }

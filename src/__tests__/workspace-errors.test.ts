@@ -138,12 +138,24 @@ describe("WorkspaceFilesError", () => {
       new Error("fetch failed: ECONNREFUSED"),
     );
     expect(error.message).toBe(
-      "Could not list the backup files: workspace files is unavailable (fetch failed: ECONNREFUSED). Check the agent's network, then retry in a minute.",
+      "Could not list the backup files: workspace files is unavailable (fetch failed: ECONNREFUSED). Check the network, then retry.",
+    );
+  });
+
+  it("quotes the status only when the gateway gave one", () => {
+    const error = new WorkspaceFilesError(
+      "list the backup files",
+      "FORBIDDEN: default:deny",
+    );
+    expect(error.failure).toBe("permission");
+    expect(error.message).toStartWith(
+      "Could not list the backup files: the workspace refused this agent's credentials. Try again",
     );
   });
 
   it("keeps every message within the 200 characters the web app shows", () => {
     const actions = [
+      `look up the backup folder '${"very-long-agent-name-".repeat(10)}'`,
       "look up the backup folder 'vibecontrols'",
       "list the backup files before deleting one",
       "get a download link for the backup",
@@ -338,6 +350,58 @@ describe("POST /run (BOFF-33915)", () => {
       expect(body.error).toContain(
         "Could not look up the backup folder 'backups': the workspace refused this agent's credentials (403)",
       );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("POST /run for an unexpected failure (BOFF-33915 review)", () => {
+  it("keeps a 500 so monitoring sees it, with the reason as JSON", async () => {
+    const { createBackupRoutes } = await import("../routes.js");
+    const { host } = stubHost({});
+    const app = createBackupRoutes({
+      db: {
+        backup: async () => {
+          throw new Error("disk full");
+        },
+        getDbPath: () => "/nonexistent",
+        getConfig: () => undefined,
+        setConfig: () => {},
+      },
+      broadcast: () => {},
+      hostServices: host,
+    });
+    const res = await app.handle(
+      new Request("http://localhost/run?force=true", { method: "POST" }),
+    );
+    expect(res.status).toBe(500);
+    const body = (await res.json()) as { ok: boolean; error?: string };
+    expect(body.ok).toBe(false);
+    expect(body.error).toContain("disk full");
+  });
+
+  it("answers 200 with the reason when the agent is not linked", async () => {
+    const { createBackupRoutes } = await import("../routes.js");
+    const { host } = stubHost({}, { linked: false });
+    const dir = mkdtempSync(join(tmpdir(), "bk-unlinked-"));
+    try {
+      const app = createBackupRoutes({
+        db: {
+          backup: async (target: string) => writeFileSync(target, "snapshot"),
+          getDbPath: () => dir,
+          getConfig: () => undefined,
+          setConfig: () => {},
+        },
+        broadcast: () => {},
+        hostServices: host,
+      });
+      const res = await app.handle(
+        new Request("http://localhost/run?force=true", { method: "POST" }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { ok: boolean; error?: string };
+      expect(body.error).toContain("Run 'vibe setup' to link it");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

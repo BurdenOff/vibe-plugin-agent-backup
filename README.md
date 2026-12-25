@@ -22,6 +22,19 @@ npm install @vibecontrols/vibe-plugin-agent-backup
 
 **Agent** plugins extend the agent itself with cross-cutting capabilities (state backup / restore, AI-provider configuration, etc.). They are not tied to a single meta plugin contract.
 
+## Commands
+
+```bash
+vibe backup status            # scheduler, target, last and next backup
+vibe backup run [--force]     # back up now (--force skips change detection)
+vibe backup list [--limit n]
+vibe backup restore <id> [--dry-run]
+vibe backup config [show | set <key> <value>]
+vibe backup test              # check the storage connection
+```
+
+Every command talks to the agent this CLI targets. Pass `--agent-url http://localhost:<port>` for another agent on this machine (`vibe list` shows them); its key is found the same way as for the core `vibe` commands, or set `AGENT_API_KEY`. `--json` prints machine-readable output.
+
 ## More
 
 - npm: <https://www.npmjs.com/package/@vibecontrols/vibe-plugin-agent-backup>

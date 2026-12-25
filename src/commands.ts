@@ -353,6 +353,7 @@ export function parseConfigValue(value: string): unknown {
       const reason = err instanceof Error ? err.message : String(err);
       throw new Error(
         `The value looks like JSON but could not be read (${reason}). Keep it in a file and pass "$(cat s3.json)".`,
+        { cause: err },
       );
     }
   }

@@ -49,16 +49,19 @@ export class WspaceStorageTarget implements StorageTarget {
     try {
       result = await this.hostServices.workspaceQuery<T>(query, variables);
     } catch (err) {
-      throw new WorkspaceFilesError(action, err);
+      throw this.failed(action, err);
     }
     if (result.errors?.length)
-      throw new WorkspaceFilesError(
-        action,
-        result.errors[0]?.message ?? "unknown error",
-      );
-    if (!result.data)
-      throw new WorkspaceFilesError(action, "the response had no data");
+      throw this.failed(action, result.errors[0]?.message ?? "unknown error");
+    if (!result.data) throw this.failed(action, "the response had no data");
     return result.data;
+  }
+
+  /** The short error for the caller; the full original text goes to the agent log. */
+  private failed(action: string, cause: unknown): WorkspaceFilesError {
+    const error = new WorkspaceFilesError(action, cause);
+    this.log.warn(`Workspace files call failed (${action}): ${error.detail}`);
+    return error;
   }
 
   private requireGateway(): void {

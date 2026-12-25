@@ -7,6 +7,10 @@
  * arrive as plain messages. Shown as they are, a 403 reads "You don't have
  * permission to do that", which tells the person neither whose permission is
  * missing nor what to do about it.
+ *
+ * Messages stay short (the web app's Backup tab shows at most 200 characters),
+ * so the full original text is kept on {@link WorkspaceFilesError.detail} for
+ * the agent log.
  */
 
 /** What a refusal means, judged from the status code and wording the gateway uses. */
@@ -29,21 +33,8 @@ export function classifyWorkspaceFilesFailure(
   return "other";
 }
 
-/** The step to suggest for each kind of failure. */
-const NEXT_STEP: Record<WorkspaceFilesFailure, string> = {
-  permission:
-    "The workspace refused this agent's own credentials for workspace files. " +
-    "Linked agents receive the file permissions automatically within about 10 minutes; " +
-    "try again then. If it still fails, link the agent again with 'vibe setup', " +
-    "or switch the backup storage target to Custom S3.",
-  unauthenticated:
-    "The workspace did not accept this agent's credentials. " +
-    "Run 'vibe setup' to link the agent again, then retry.",
-  unavailable:
-    "The workspace files service could not be reached. Check the agent's network connection and retry in a minute.",
-  other:
-    "Retry in a minute; if it keeps failing, check the agent log ('vibe logs') for details.",
-};
+/** The longest piece of an unrecognised cause that goes into the message. */
+const MAX_CAUSE_LENGTH = 60;
 
 function messageOf(cause: unknown): string {
   if (cause instanceof Error) return cause.message;
@@ -51,11 +42,35 @@ function messageOf(cause: unknown): string {
   return String(cause);
 }
 
-/**
- * Error for a failed workspace files call. Its message reads
- * `Could not <action> in workspace files: <cause>. <next step>` so the
- * original cause stays visible next to the advice.
- */
+/** The cause without the gateway client's "Gateway request failed at <url>: " prefix. */
+function shortCause(raw: string): string {
+  const text = raw
+    .replace(/^Gateway request failed at \S+:\s+/i, "")
+    .replace(/\.$/, "")
+    .trim();
+  return text.length > MAX_CAUSE_LENGTH
+    ? `${text.slice(0, MAX_CAUSE_LENGTH - 1)}…`
+    : text;
+}
+
+function describeFailure(
+  action: string,
+  failure: WorkspaceFilesFailure,
+  raw: string,
+): string {
+  switch (failure) {
+    case "permission":
+      return `Could not ${action}: the workspace refused this agent's credentials (403). Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
+    case "unauthenticated":
+      return `Could not ${action}: the workspace did not accept this agent's credentials (401). Run 'vibe setup' to link the agent again.`;
+    case "unavailable":
+      return `Could not ${action}: workspace files could not be reached (${shortCause(raw)}). Check the agent's network and retry.`;
+    case "other":
+      return `Could not ${action}: ${shortCause(raw)}. Retry; if it keeps failing, see 'vibe logs'.`;
+  }
+}
+
+/** Error for a failed workspace files call: a short, actionable message, with the full cause on `detail`. */
 export class WorkspaceFilesError extends Error {
   readonly failure: WorkspaceFilesFailure;
   readonly detail: string;
@@ -63,9 +78,7 @@ export class WorkspaceFilesError extends Error {
   constructor(action: string, cause: unknown) {
     const raw = messageOf(cause).trim() || "unknown error";
     const failure = classifyWorkspaceFilesFailure(raw);
-    super(
-      `Could not ${action} in workspace files: ${raw.replace(/\.$/, "")}. ${NEXT_STEP[failure]}`,
-    );
+    super(describeFailure(action, failure, raw));
     this.name = "WorkspaceFilesError";
     this.failure = failure;
     this.detail = raw;

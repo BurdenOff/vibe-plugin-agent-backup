@@ -130,10 +130,21 @@ export function createBackupRoutes(
       "/run",
       async ({ query }) => {
         const { svc } = runtime.ensureInit(deps);
-        return {
-          ok: true,
-          backup: await svc.runBackup(query.force === "true"),
-        };
+        try {
+          return {
+            ok: true,
+            backup: await svc.runBackup(query.force === "true"),
+          };
+        } catch (err) {
+          // Answer with the reason instead of a bare 500, so the CLI and the
+          // web app's Backup tab show what failed and what to do next
+          // (BOFF-33915). The web app reads `error` from a 200 answer.
+          return {
+            ok: false,
+            backup: null,
+            error: err instanceof Error ? err.message : String(err),
+          };
+        }
       },
       { query: t.Object({ force: t.Optional(t.String()) }) },
     )

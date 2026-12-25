@@ -104,12 +104,9 @@ describe("WorkspaceFilesError", () => {
     );
     expect(error.failure).toBe("permission");
     expect(error.detail).toBe(FORBIDDEN);
-    expect(error.message).toStartWith(
-      "Could not start the backup upload in workspace files: Gateway request failed",
+    expect(error.message).toBe(
+      "Could not start the backup upload: the workspace refused this agent's credentials (403). Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.",
     );
-    expect(error.message).toContain("this agent's own credentials");
-    expect(error.message).toContain("vibe setup");
-    expect(error.message).toContain("Custom S3");
   });
 
   it("tells an unauthenticated agent to link again", () => {
@@ -119,8 +116,46 @@ describe("WorkspaceFilesError", () => {
 
   it("names an unknown error instead of printing an empty cause", () => {
     const error = new WorkspaceFilesError("list the backup files", "  ");
-    expect(error.message).toContain("workspace files: unknown error.");
-    expect(error.message).toContain("vibe logs");
+    expect(error.message).toBe(
+      "Could not list the backup files: unknown error. Retry; if it keeps failing, see 'vibe logs'.",
+    );
+  });
+
+  it("drops the gateway URL prefix and shortens a long cause", () => {
+    const long = `Gateway request failed at https://graphqlworkspaces.burdenoff.com/workspaces/graphql: ${"x".repeat(300)}`;
+    const error = new WorkspaceFilesError("list the backup files", long);
+    expect(error.message).not.toContain("graphqlworkspaces");
+    expect(error.message).toContain("…");
+    expect(error.detail).toBe(long);
+  });
+
+  it("names an outage with its cause", () => {
+    const error = new WorkspaceFilesError(
+      "list the backup files",
+      new Error("fetch failed: ECONNREFUSED"),
+    );
+    expect(error.message).toBe(
+      "Could not list the backup files: workspace files could not be reached (fetch failed: ECONNREFUSED). Check the agent's network and retry.",
+    );
+  });
+
+  it("keeps every message within the 200 characters the web app shows", () => {
+    const actions = [
+      "look up the backup folder 'vibecontrols'",
+      "list the backup files before deleting one",
+      "get a download link for the backup",
+    ];
+    const causes = [
+      FORBIDDEN,
+      "Session expired (401)",
+      `fetch failed ${"y".repeat(200)}`,
+      "z".repeat(400),
+    ];
+    for (const action of actions)
+      for (const cause of causes)
+        expect(
+          new WorkspaceFilesError(action, cause).message.length,
+        ).toBeLessThanOrEqual(200);
   });
 });
 
@@ -130,7 +165,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
     const result = await new WspaceStorageTarget(host).testConnection("laptop");
     expect(result.ok).toBe(false);
     expect(result.message).toContain(
-      "Could not read the workspace storage usage in workspace files",
+      "Could not read the workspace storage usage:",
     );
     expect(result.message).toContain("(403)");
     expect(result.message).toContain("vibe setup");
@@ -147,7 +182,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
     const result = await new WspaceStorageTarget(host).testConnection("laptop");
     expect(result.ok).toBe(false);
     expect(result.message).toContain(
-      "Could not create the backup folder 'backups' in workspace files",
+      "Could not create the backup folder 'backups':",
     );
     expect(calls).toEqual([
       "getStorageUsage",
@@ -211,7 +246,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
         );
       expect(error).toBeInstanceOf(WorkspaceFilesError);
       expect((error as WorkspaceFilesError).message).toContain(
-        "Could not look up the backup folder 'backups' in workspace files",
+        "Could not look up the backup folder 'backups':",
       );
       // A refused lookup stops there instead of trying to create folders anyway.
       expect(calls).toEqual(["getFoldersInFolder"]);
@@ -242,9 +277,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
         "backups/vibecontrols/agents/laptop/agent-1.vcbackup",
         "file-1",
       ),
-    ).rejects.toThrow(
-      "Could not delete the remote backup file in workspace files",
-    );
+    ).rejects.toThrow("Could not delete the remote backup file:");
   });
 
   it("download reports a missing backup with what to do", async () => {
@@ -269,5 +302,41 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
         "/nonexistent/out",
       ),
     ).rejects.toThrow("pick another backup from the list");
+  });
+});
+
+describe("POST /run (BOFF-33915)", () => {
+  it("answers a failed backup with ok:false and the reason instead of a bare 500", async () => {
+    const { createBackupRoutes } = await import("../routes.js");
+    const { host } = stubHost({ getFoldersInFolder: new Error(FORBIDDEN) });
+    const dir = mkdtempSync(join(tmpdir(), "bk-run-"));
+    try {
+      const app = createBackupRoutes({
+        db: {
+          backup: async (target: string) => writeFileSync(target, "snapshot"),
+          getDbPath: () => dir,
+          getConfig: () => undefined,
+          setConfig: () => {},
+        },
+        broadcast: () => {},
+        hostServices: host,
+      });
+      const res = await app.handle(
+        new Request("http://localhost/run?force=true", { method: "POST" }),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as {
+        ok: boolean;
+        backup: unknown;
+        error?: string;
+      };
+      expect(body.ok).toBe(false);
+      expect(body.backup).toBeNull();
+      expect(body.error).toContain(
+        "Could not look up the backup folder 'backups': the workspace refused this agent's credentials (403)",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

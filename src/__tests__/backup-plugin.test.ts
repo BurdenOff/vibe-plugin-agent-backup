@@ -5,7 +5,7 @@
  * - BOFF-17619: retention runs independently of successful upload & on a periodic schedule
  * - BOFF-17620: per-profile BackupService, BackupScheduler, and hostServices isolation
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -491,5 +491,66 @@ describe("BOFF-17620: per-profile isolation across concurrent agent profiles", (
     expect(statusB.status.totalBackups).toBe(1);
 
     await pluginB.onServerStop?.({} as never);
+  });
+});
+
+describe("BOFF-33915: each agent identity keeps its own backup folder", () => {
+  it("uploads into <name>-<record id> and Test Connection names that folder", async () => {
+    const harness = createProfileHarness("folder", "ws-1");
+    const created: string[] = [];
+    const query = harness.hostServices.workspaceQuery.bind(
+      harness.hostServices,
+    );
+    harness.hostServices.workspaceQuery = async <T>(
+      q: string,
+      variables?: Record<string, unknown>,
+    ) => {
+      if (q.includes("createFolder"))
+        created.push((variables?.["input"] as { name: string }).name);
+      return query<T>(q, variables);
+    };
+    harness.hostServices.getAgentRecordId = async () =>
+      "A9EDAEAB-9c11-43f5-878b-1c553e69b2a2";
+    const svc = new BackupService(harness.hostServices, harness.deps);
+    await svc.setConfig({ storageTarget: "wspace" });
+
+    // The presigned PUT goes to storage, not the gateway; answer it here.
+    const put = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () => Promise.resolve(new Response(null, { status: 200 })),
+        { preconnect: globalThis.fetch.preconnect },
+      ),
+    );
+    let record: BackupRecord;
+    try {
+      record = await svc.runBackup(true);
+    } finally {
+      put.mockRestore();
+    }
+    expect(created).toEqual([
+      "backups",
+      "vibecontrols",
+      "agents",
+      "agent-folder-a9edaeab",
+    ]);
+    expect(record.storagePath).toStartWith(
+      "backups/vibecontrols/agents/agent-folder-a9edaeab/",
+    );
+    // The record keeps the agent's readable name for the app's list.
+    expect(record.agentName).toBe("agent-folder");
+
+    const result = await svc.testConnection();
+    expect(result.message).toContain(
+      "backups/vibecontrols/agents/agent-folder-a9edaeab",
+    );
+  });
+
+  it("keeps the plain name when the record id cannot be read", async () => {
+    const harness = createProfileHarness("unlinked", "ws-1");
+    harness.hostServices.getAgentRecordId = async () => {
+      throw new Error("gateway capability refused");
+    };
+    const svc = new BackupService(harness.hostServices, harness.deps);
+    expect(await svc.getStorageFolderName()).toBe("agent-unlinked");
   });
 });

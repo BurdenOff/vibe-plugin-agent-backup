@@ -1,4 +1,5 @@
 import type { Command } from "commander";
+import { createInterface } from "node:readline/promises";
 import {
   runMultimode,
   pickOutputMode,
@@ -13,6 +14,7 @@ import {
 } from "./utils/interactive.js";
 import type { HostServices } from "@vibecontrols/plugin-sdk/contract";
 import {
+  AgentRequestError,
   backupRequest,
   resolveAgentTarget,
   type TargetFlags,
@@ -25,7 +27,7 @@ type BackupFlags = OutputFlags & TargetFlags;
 async function call<T>(
   host: HostServices | undefined,
   flags: TargetFlags,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
 ): Promise<T> {
@@ -309,6 +311,29 @@ export function registerBackupCommands(
     });
 
   backup
+    .command("delete <backupId>")
+    .alias("rm")
+    .description("Delete a backup and its stored file")
+    .option("-y, --yes", "Delete without asking")
+    .option("--json", "Emit JSON")
+    .option("--plain", "Force plain text output")
+    .option(...AGENT_URL_OPTION)
+    .action(async (backupId: string, opts: { yes?: boolean } & BackupFlags) => {
+      if (!opts.yes && !(await confirmDelete(backupId))) {
+        console.log("Nothing deleted.");
+        return;
+      }
+      const result = await deleteBackup(host, opts, backupId);
+      if (maybePrintJson(opts, { ...result, action: "delete", backupId }))
+        return;
+      if (result.ok) console.log(`Deleted backup ${backupId}.`);
+      else {
+        console.error(result.message);
+        process.exitCode = 1;
+      }
+    });
+
+  backup
     .command("test")
     .description("Test storage connection")
     .option("--json", "Emit JSON")
@@ -345,6 +370,73 @@ export function registerBackupCommands(
         json: (data) => redact(data),
       });
     });
+}
+
+/**
+ * Asks before a delete when someone is at the terminal. Without a terminal
+ * (a script, CI) nothing is deleted unless `--yes` was given, so a missing
+ * flag can never remove a backup unasked.
+ */
+async function confirmDelete(backupId: string): Promise<boolean> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error(
+      `Pass --yes to delete backup ${backupId} without a prompt (no terminal to ask on).`,
+    );
+    process.exitCode = 1;
+    return false;
+  }
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const answer = await rl.question(
+      `Delete backup ${backupId} and its stored file? This cannot be undone. [y/N] `,
+    );
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
+/**
+ * Deletes one backup through the agent. The agent answers 404 for an id it
+ * does not know and 502 when the stored file could not be removed (it then
+ * keeps the backup listed so the delete can be repeated); both become a
+ * message that says what to do next instead of a bare status.
+ */
+export async function deleteBackup(
+  host: HostServices | undefined,
+  flags: TargetFlags,
+  backupId: string,
+): Promise<{ ok: boolean; message: string }> {
+  try {
+    await call<{ ok: boolean }>(
+      host,
+      flags,
+      "DELETE",
+      `/backups/${encodeURIComponent(backupId)}`,
+    );
+    return { ok: true, message: "Deleted" };
+  } catch (err) {
+    if (err instanceof AgentRequestError && err.status === 404)
+      return {
+        ok: false,
+        message: `No backup ${backupId} on this agent. See the ids with 'vibe backup list'.`,
+      };
+    if (err instanceof AgentRequestError && err.status === 502) {
+      const body = err.body;
+      const cause =
+        body !== null &&
+        typeof body === "object" &&
+        "error" in body &&
+        typeof body.error === "string"
+          ? `: ${body.error}`
+          : "";
+      return {
+        ok: false,
+        message: `The stored file could not be deleted${cause}. The backup stays listed; run the command again.`,
+      };
+    }
+    throw err;
+  }
 }
 
 /**

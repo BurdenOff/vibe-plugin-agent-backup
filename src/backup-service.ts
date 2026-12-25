@@ -25,6 +25,7 @@ import type {
   RestoreOptions,
 } from "./types.js";
 import { createStorageTarget } from "./storage/index.js";
+import { backupFolderName } from "./storage/folder-name.js";
 
 const LOG_SOURCE = "backup-service";
 const NS = "backup";
@@ -80,6 +81,26 @@ export class BackupService {
 
   async getAgentName(): Promise<string> {
     return (await this.deps.db.getConfig("agent-name")) ?? hostname();
+  }
+
+  /**
+   * The folder this agent's backups go to: its name plus a short piece of its
+   * workspace record id, so no two agent identities share a folder (see
+   * {@link backupFolderName}).
+   */
+  async getStorageFolderName(): Promise<string> {
+    let recordId: string | null = null;
+    try {
+      recordId = await this.hostServices.getAgentRecordId();
+    } catch (err) {
+      // The host reads the id from the agent's own local config, so this
+      // fails only when the host refuses the call; say so in the log rather
+      // than switching folders silently.
+      this.log.warn(
+        `Could not read this agent's workspace record id; backups use the folder '${await this.getAgentName()}': ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    return backupFolderName(await this.getAgentName(), recordId);
   }
 
   /**
@@ -197,7 +218,7 @@ export class BackupService {
       const storageTarget = createStorageTarget(config, this.hostServices);
       const uploadResult = await storageTarget.upload(
         tempPath,
-        agentName,
+        await this.getStorageFolderName(),
         timestamp,
       );
       try {
@@ -469,7 +490,7 @@ export class BackupService {
     return createStorageTarget(
       await this.getConfig(),
       this.hostServices,
-    ).testConnection(await this.getAgentName());
+    ).testConnection(await this.getStorageFolderName());
   }
 
   /**

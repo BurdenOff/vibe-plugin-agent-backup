@@ -15,10 +15,23 @@
 
 /** What a refusal means, judged from the status code and wording the gateway uses. */
 export type WorkspaceFilesFailure =
-  "permission" | "unauthenticated" | "quota" | "unavailable" | "other";
+  | "permission"
+  | "folder"
+  | "unauthenticated"
+  | "quota"
+  | "unavailable"
+  | "other";
 
 const PERMISSION =
   /\(403\)|\b403\b|forbidden|permission|not allowed|access denied|default:deny/i;
+/**
+ * wspace-files-svc refused the folder itself: the agent may use workspace
+ * files, but the backup folder was created by another identity (an agent that
+ * was removed and linked again, or another agent with the same name), and
+ * only its creator may write to it ("You do not have EDIT permission on this
+ * folder").
+ */
+const FOLDER_PERMISSION = /permission on this folder/i;
 const UNAUTHENTICATED =
   /\(401\)|\b401\b|unauthenticated|unauthori[sz]ed|session expired|credential/i;
 /**
@@ -41,6 +54,7 @@ export function classifyWorkspaceFilesFailure(
   if (UNAUTHENTICATED.test(message)) return "unauthenticated";
   if (RATE_LIMITED.test(message)) return "unavailable";
   if (QUOTA.test(message)) return "quota";
+  if (FOLDER_PERMISSION.test(message)) return "folder";
   if (PERMISSION.test(message)) return "permission";
   if (UNAVAILABLE.test(message)) return "unavailable";
   return "other";
@@ -107,6 +121,8 @@ function describeFailure(
   switch (failure) {
     case "permission":
       return `Could not ${step}: the workspace refused this agent's credentials${code}. Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
+    case "folder":
+      return `Could not ${step}: another agent owns this backup folder${code}. Remove it under backups/vibecontrols/agents in Files, or use Custom S3 storage.`;
     case "unauthenticated":
       return `Could not ${step}: the workspace did not accept this agent's credentials${code}. Run 'vibe setup' to link the agent again.`;
     case "quota":

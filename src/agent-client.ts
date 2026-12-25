@@ -12,6 +12,7 @@ import {
 } from "@vibecontrols/plugin-sdk/agent-client";
 
 export {
+  AgentRequestError,
   resolveAgentTarget,
   type AgentTarget,
   type TargetFlags,
@@ -22,7 +23,7 @@ const PLUGIN_PACKAGE = "@vibecontrols/vibe-plugin-agent-backup";
 /** One request to the agent's backup API (`/backup<path>`). */
 export function backupRequest<T>(
   target: AgentTarget,
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "DELETE",
   path: string,
   body?: unknown,
   fetchImpl?: typeof fetch,

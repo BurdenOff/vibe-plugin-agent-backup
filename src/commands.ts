@@ -67,6 +67,9 @@ export function registerBackupCommands(
         backup?: Record<string, unknown>;
         error?: unknown;
       }>(host, opts, "POST", `/run?force=${opts.force ? "true" : "false"}`);
+      // A failed backup ends the command with exit code 1 (BOFF-33909), so a
+      // script or a scheduler sees it.
+      if (!data.ok) process.exitCode = 1;
       if (
         maybePrintJson(opts, {
           ok: !!data.ok,
@@ -104,6 +107,7 @@ export function registerBackupCommands(
           backupId,
           dryRun: opts.dryRun ?? false,
         });
+        if (!data.success) process.exitCode = 1;
         if (
           maybePrintJson(opts, {
             ok: !!data.success,
@@ -235,6 +239,7 @@ export function registerBackupCommands(
             "/config",
             { [key]: parsed },
           );
+          if (!data.ok) process.exitCode = 1;
           if (
             maybePrintJson(opts, {
               ok: !!data.ok,
@@ -248,8 +253,11 @@ export function registerBackupCommands(
             console.log(
               `Updated ${key} = ${JSON.stringify(redact({ [key]: parsed })[key])}`,
             );
-        } else
-          console.log("Usage: vibe backup config [show | set <key> <value>]");
+          else console.error(`Could not update ${key}.`);
+        } else {
+          console.error("Usage: vibe backup config [show | set <key> <value>]");
+          process.exitCode = 1;
+        }
       },
     );
 
@@ -315,7 +323,10 @@ export function registerBackupCommands(
             opts,
             "POST",
             "/test-connection",
-          ),
+          ).then((data) => {
+            if (!data.ok) process.exitCode = 1;
+            return data;
+          }),
         plain: (data) => {
           console.log(
             data.ok

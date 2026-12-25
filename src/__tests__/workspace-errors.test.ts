@@ -83,6 +83,9 @@ describe("classifyWorkspaceFilesFailure", () => {
   });
 
   it("reads 5xx and network failures as unavailable", () => {
+    expect(classifyWorkspaceFilesFailure("Internal Server Error (500)")).toBe(
+      "unavailable",
+    );
     expect(classifyWorkspaceFilesFailure("Bad gateway (502)")).toBe(
       "unavailable",
     );
@@ -135,7 +138,7 @@ describe("WorkspaceFilesError", () => {
       new Error("fetch failed: ECONNREFUSED"),
     );
     expect(error.message).toBe(
-      "Could not list the backup files: workspace files could not be reached (fetch failed: ECONNREFUSED). Check the agent's network and retry.",
+      "Could not list the backup files: workspace files is unavailable (fetch failed: ECONNREFUSED). Check the agent's network, then retry in a minute.",
     );
   });
 

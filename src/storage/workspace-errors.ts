@@ -22,7 +22,7 @@ const PERMISSION =
 const UNAUTHENTICATED =
   /\(401\)|\b401\b|unauthenticated|unauthori[sz]ed|session expired|credential/i;
 const UNAVAILABLE =
-  /\((?:502|503|504)\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable/i;
+  /\(5\d\d\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable/i;
 
 export function classifyWorkspaceFilesFailure(
   message: string,
@@ -64,7 +64,7 @@ function describeFailure(
     case "unauthenticated":
       return `Could not ${action}: the workspace did not accept this agent's credentials (401). Run 'vibe setup' to link the agent again.`;
     case "unavailable":
-      return `Could not ${action}: workspace files could not be reached (${shortCause(raw)}). Check the agent's network and retry.`;
+      return `Could not ${action}: workspace files is unavailable (${shortCause(raw)}). Check the agent's network, then retry in a minute.`;
     case "other":
       return `Could not ${action}: ${shortCause(raw)}. Retry; if it keeps failing, see 'vibe logs'.`;
   }

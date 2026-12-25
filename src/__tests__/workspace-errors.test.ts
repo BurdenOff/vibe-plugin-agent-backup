@@ -20,6 +20,10 @@ import type { AgentHostServices } from "../types.js";
 const FORBIDDEN =
   "Gateway request failed at https://graphqlworkspaces.burdenoff.com/workspaces/graphql: You don't have permission to do that. (403)";
 
+/** What the production gateway answered on a workspace whose plan grants no folders (25 Dec). */
+const NO_FOLDERS =
+  "Gateway request failed at https://graphqlworkspaces.burdenoff.com/workspaces/graphql: Your workspace's plan does not include folders. A workspace admin can review the plan and upgrade, or contact support. (429)";
+
 type Answer =
   | { data?: Record<string, unknown>; errors?: Array<{ message: string }> }
   | Error;
@@ -94,6 +98,33 @@ describe("classifyWorkspaceFilesFailure", () => {
     );
   });
 
+  it("reads a plan refusal as quota, before the 429 is taken for anything else", () => {
+    expect(classifyWorkspaceFilesFailure(NO_FOLDERS)).toBe("quota");
+    expect(classifyWorkspaceFilesFailure("Folder quota exhausted")).toBe(
+      "quota",
+    );
+    expect(
+      classifyWorkspaceFilesFailure(
+        "You have reached your plan's limit for file storage. Free some up or upgrade your plan to add more. (429)",
+      ),
+    ).toBe("quota");
+    expect(
+      classifyWorkspaceFilesFailure("Free usage allowance reached (429)"),
+    ).toBe("quota");
+    expect(
+      classifyWorkspaceFilesFailure("QUOTA_EXCEEDED: storage limit reached"),
+    ).toBe("quota");
+  });
+
+  it("reads a rate limit as unavailable", () => {
+    expect(
+      classifyWorkspaceFilesFailure("Too many requests, slow down (429)"),
+    ).toBe("unavailable");
+    expect(
+      classifyWorkspaceFilesFailure("Request rate limit reached (429)"),
+    ).toBe("unavailable");
+  });
+
   it("leaves anything else as other", () => {
     expect(classifyWorkspaceFilesFailure("Folder name too long")).toBe("other");
   });
@@ -132,6 +163,19 @@ describe("WorkspaceFilesError", () => {
     expect(error.detail).toBe(long);
   });
 
+  it("names the plan refusal and says who can lift it", () => {
+    const error = new WorkspaceFilesError(
+      "create the backup folder 'backups'",
+      NO_FOLDERS,
+    );
+    expect(error.failure).toBe("quota");
+    expect(error.message).toBe(
+      "Could not create the backup folder 'backups': Your workspace's plan does not include folders (429). Ask a workspace admin to raise the plan's limit, or use Custom S3 storage.",
+    );
+    expect(error.message.length).toBeLessThanOrEqual(200);
+    expect(error.detail).toBe(NO_FOLDERS);
+  });
+
   it("names an outage with its cause", () => {
     const error = new WorkspaceFilesError(
       "list the backup files",
@@ -162,6 +206,8 @@ describe("WorkspaceFilesError", () => {
     ];
     const causes = [
       FORBIDDEN,
+      NO_FOLDERS,
+      `${"quota ".repeat(60)}(429)`,
       "Session expired (401)",
       `fetch failed ${"y".repeat(200)}`,
       "z".repeat(400),
@@ -266,6 +312,81 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
       // A refused lookup stops there instead of trying to create folders anyway.
       expect(calls).toEqual(["getFoldersInFolder"]);
     } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("Backup Now completes the upload with the size it started it with", async () => {
+    // wspace-files-svc requires CompleteUploadInput.fileSize (it records the
+    // bytes against the storage quota); without it the gateway refused every
+    // completeUpload after the file was already in storage (25 Dec, Linux).
+    const dir = mkdtempSync(join(tmpdir(), "bk-up-"));
+    const realFetch = globalThis.fetch;
+    try {
+      const file = join(dir, "snap.db");
+      writeFileSync(file, "12345");
+      const inputs: Record<string, Record<string, unknown>> = {};
+      const { host } = stubHost({});
+      host.workspaceQuery = async <T>(
+        q: string,
+        variables?: Record<string, unknown>,
+      ) => {
+        const input = (variables?.["input"] ?? {}) as Record<string, unknown>;
+        if (q.includes("getFoldersInFolder"))
+          return { data: { getFoldersInFolder: { folders: [] } } as T };
+        if (q.includes("createFolder"))
+          return {
+            data: {
+              createFolder: {
+                id: `f-${String(input["name"])}`,
+                name: "",
+                path: "",
+              },
+            } as T,
+          };
+        if (q.includes("initiateUpload")) {
+          inputs["initiate"] = input;
+          return {
+            data: {
+              initiateUpload: {
+                session: { id: "sess-1" },
+                uploadUrl: "http://upload.invalid/put",
+              },
+            } as T,
+          };
+        }
+        if (q.includes("completeUpload")) {
+          inputs["complete"] = input;
+          return {
+            data: {
+              completeUpload: {
+                fileId: "file-1",
+                file: { id: "file-1", name: "x", size: "5" },
+              },
+            } as T,
+          };
+        }
+        return { data: {} as T };
+      };
+      // Only the storage PUT goes through fetch here; a bare 200 is all upload() reads.
+      globalThis.fetch = (async () =>
+        new Response(null, { status: 200 })) as unknown as typeof fetch;
+
+      const result = await new WspaceStorageTarget(host).upload(
+        file,
+        "laptop",
+        "2026-12-25T00-00-00-000Z",
+      );
+
+      expect(result.fileId).toBe("file-1");
+      expect(inputs["initiate"]?.["fileSize"]).toBe("5");
+      expect(inputs["complete"]).toEqual({
+        sessionId: "sess-1",
+        folderId: "f-laptop",
+        fileSize: "5",
+      });
+    } finally {
+      globalThis.fetch = realFetch;
       rmSync(dir, { recursive: true, force: true });
     }
   });

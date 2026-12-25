@@ -206,7 +206,8 @@ export function registerBackupCommands(
                 "/config",
               ),
             plain: (data) => {
-              console.log(JSON.stringify(data.config, null, 2));
+              // customS3 carries the S3 secret; never print it.
+              console.log(JSON.stringify(redact(data.config), null, 2));
             },
             interactive: async (data) => {
               await interactiveDetail({
@@ -219,10 +220,14 @@ export function registerBackupCommands(
           return;
         }
         if (action === "set" && key && value) {
-          let parsed: unknown = value;
-          if (value === "true") parsed = true;
-          else if (value === "false") parsed = false;
-          else if (!isNaN(Number(value))) parsed = Number(value);
+          let parsed: unknown;
+          try {
+            parsed = parseConfigValue(value);
+          } catch (err) {
+            console.error(err instanceof Error ? err.message : String(err));
+            process.exitCode = 1;
+            return;
+          }
           const data = await call<{ ok?: boolean }>(
             host,
             opts,
@@ -235,11 +240,14 @@ export function registerBackupCommands(
               ok: !!data.ok,
               action: "config-set",
               key,
-              value: parsed,
+              value: redact({ [key]: parsed })[key],
             })
           )
             return;
-          if (data.ok) console.log(`Updated ${key} = ${value}`);
+          if (data.ok)
+            console.log(
+              `Updated ${key} = ${JSON.stringify(redact({ [key]: parsed })[key])}`,
+            );
         } else
           console.log("Usage: vibe backup config [show | set <key> <value>]");
       },
@@ -326,4 +334,29 @@ export function registerBackupCommands(
         json: (data) => redact(data),
       });
     });
+}
+
+/**
+ * Reads a `vibe backup config set <key> <value>` value: true/false, a number,
+ * a JSON object (for `customS3`, which has several fields), or else the text
+ * as it is.
+ */
+export function parseConfigValue(value: string): unknown {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  const trimmed = value.trim();
+  if (trimmed.startsWith("{")) {
+    // A text that starts with "{" and parses is always one JSON object.
+    try {
+      return JSON.parse(trimmed) as Record<string, unknown>;
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      throw new Error(
+        `The value looks like JSON but could not be read (${reason}). Keep it in a file and pass "$(cat s3.json)".`,
+        { cause: err },
+      );
+    }
+  }
+  if (trimmed !== "" && !isNaN(Number(trimmed))) return Number(trimmed);
+  return value;
 }

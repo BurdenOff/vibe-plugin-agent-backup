@@ -165,7 +165,7 @@ export class WspaceStorageTarget implements StorageTarget {
       headers: { "Content-Type": "application/octet-stream" },
     });
     if (!putResponse.ok)
-      throw new WorkspaceFilesError(
+      throw this.failed(
         "upload the backup file",
         `storage answered ${putResponse.status} ${putResponse.statusText}`.trim(),
       );
@@ -219,7 +219,7 @@ export class WspaceStorageTarget implements StorageTarget {
 
     const response = await fetch(urlResult.getFileDownloadUrl);
     if (!response.ok)
-      throw new WorkspaceFilesError(
+      throw this.failed(
         "download the backup file",
         `storage answered ${response.status}`,
       );

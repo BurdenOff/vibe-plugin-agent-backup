@@ -11,23 +11,32 @@ import {
   interactiveDetail,
   type TableRow,
 } from "./utils/interactive.js";
+import type { HostServices } from "@vibecontrols/plugin-sdk/contract";
+import {
+  backupRequest,
+  resolveAgentTarget,
+  type TargetFlags,
+} from "./agent-client.js";
 
-const AGENT_BASE_URL = process.env.VIBE_AGENT_URL ?? "http://localhost:3005";
-const API_KEY = process.env.VIBE_AGENT_API_KEY ?? "";
+/** Flags of every backup command: its output mode and its agent. */
+type BackupFlags = OutputFlags & TargetFlags;
 
-async function apiFetch(
-  urlPath: string,
-  options?: RequestInit,
-): Promise<Response> {
-  return fetch(`${AGENT_BASE_URL}${urlPath}`, {
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      "x-agent-api-key": API_KEY,
-      ...options?.headers,
-    },
-  });
+/** Call the agent's backup API for one command (BOFF-33909). */
+async function call<T>(
+  host: HostServices | undefined,
+  flags: TargetFlags,
+  method: "GET" | "POST" | "PUT",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const target = await resolveAgentTarget(flags, host);
+  return backupRequest<T>(target, method, path, body);
 }
+
+const AGENT_URL_OPTION = [
+  "--agent-url <url>",
+  "Agent to talk to (default: the agent this CLI targets, else http://localhost:3005)",
+] as const;
 
 interface BackupRecord {
   id: string;
@@ -37,7 +46,10 @@ interface BackupRecord {
   [k: string]: unknown;
 }
 
-export function registerBackupCommands(program: Command): void {
+export function registerBackupCommands(
+  program: Command,
+  host?: HostServices,
+): void {
   const backup = program
     .command("backup")
     .description("Agent storage backup & restore");
@@ -48,16 +60,13 @@ export function registerBackupCommands(program: Command): void {
     .option("--force", "Skip change detection")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
-    .action(async (opts: { force?: boolean } & OutputFlags) => {
-      const res = await apiFetch(
-        `/api/backup/run?force=${opts.force ? "true" : "false"}`,
-        { method: "POST" },
-      );
-      const data = (await res.json()) as {
+    .option(...AGENT_URL_OPTION)
+    .action(async (opts: { force?: boolean } & BackupFlags) => {
+      const data = await call<{
         ok?: boolean;
         backup?: Record<string, unknown>;
         error?: unknown;
-      };
+      }>(host, opts, "POST", `/run?force=${opts.force ? "true" : "false"}`);
       if (
         maybePrintJson(opts, {
           ok: !!data.ok,
@@ -84,17 +93,17 @@ export function registerBackupCommands(program: Command): void {
     .option("--dry-run", "Validate only")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
+    .option(...AGENT_URL_OPTION)
     .action(
-      async (backupId: string, opts: { dryRun?: boolean } & OutputFlags) => {
-        const res = await apiFetch("/api/backup/restore", {
-          method: "POST",
-          body: JSON.stringify({ backupId, dryRun: opts.dryRun ?? false }),
-        });
-        const data = (await res.json()) as {
+      async (backupId: string, opts: { dryRun?: boolean } & BackupFlags) => {
+        const data = await call<{
           success?: boolean;
           message?: string;
           preRestorePath?: string;
-        };
+        }>(host, opts, "POST", "/restore", {
+          backupId,
+          dryRun: opts.dryRun ?? false,
+        });
         if (
           maybePrintJson(opts, {
             ok: !!data.success,
@@ -118,21 +127,21 @@ export function registerBackupCommands(program: Command): void {
     .option("--limit <n>", "Limit results", "20")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
-    .action(async (opts: { limit: string } & OutputFlags) => {
+    .option(...AGENT_URL_OPTION)
+    .action(async (opts: { limit: string } & BackupFlags) => {
       await runMultimode<{
         ok: boolean;
         total: number;
         backups: BackupRecord[];
       }>({
         mode: pickOutputMode(opts),
-        fetchData: async () => {
-          const res = await apiFetch(`/api/backup/list?limit=${opts.limit}`);
-          return (await res.json()) as {
-            ok: boolean;
-            total: number;
-            backups: BackupRecord[];
-          };
-        },
+        fetchData: () =>
+          call<{ ok: boolean; total: number; backups: BackupRecord[] }>(
+            host,
+            opts,
+            "GET",
+            `/list?limit=${encodeURIComponent(opts.limit)}`,
+          ),
         plain: (data) => {
           if (data.ok && data.backups.length > 0) {
             console.log(`Backups (${data.total} total):\n`);
@@ -178,20 +187,24 @@ export function registerBackupCommands(program: Command): void {
     .argument("[value]")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
+    .option(...AGENT_URL_OPTION)
     .action(
       async (
         action: string | undefined,
         key: string | undefined,
         value: string | undefined,
-        opts: OutputFlags,
+        opts: BackupFlags,
       ) => {
         if (!action || action === "show") {
           await runMultimode<{ config: Record<string, unknown> }>({
             mode: pickOutputMode(opts),
-            fetchData: async () => {
-              const res = await apiFetch("/api/backup/config");
-              return (await res.json()) as { config: Record<string, unknown> };
-            },
+            fetchData: () =>
+              call<{ config: Record<string, unknown> }>(
+                host,
+                opts,
+                "GET",
+                "/config",
+              ),
             plain: (data) => {
               console.log(JSON.stringify(data.config, null, 2));
             },
@@ -210,11 +223,13 @@ export function registerBackupCommands(program: Command): void {
           if (value === "true") parsed = true;
           else if (value === "false") parsed = false;
           else if (!isNaN(Number(value))) parsed = Number(value);
-          const res = await apiFetch("/api/backup/config", {
-            method: "PUT",
-            body: JSON.stringify({ [key]: parsed }),
-          });
-          const data = (await res.json()) as { ok?: boolean };
+          const data = await call<{ ok?: boolean }>(
+            host,
+            opts,
+            "PUT",
+            "/config",
+            { [key]: parsed },
+          );
           if (
             maybePrintJson(opts, {
               ok: !!data.ok,
@@ -235,12 +250,23 @@ export function registerBackupCommands(program: Command): void {
     .description("Show scheduler status")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
-    .action(async (opts: OutputFlags) => {
+    .option(...AGENT_URL_OPTION)
+    .action(async (opts: BackupFlags) => {
       await runMultimode<{ status: Record<string, unknown> }>({
         mode: pickOutputMode(opts),
         fetchData: async () => {
-          const res = await apiFetch("/api/backup/status");
-          return (await res.json()) as { status: Record<string, unknown> };
+          const data = await call<{ status?: Record<string, unknown> }>(
+            host,
+            opts,
+            "GET",
+            "/status",
+          );
+          if (!data.status) {
+            throw new Error(
+              "The agent's backup API answered without a status. Update the plugin with `vibe plugin update @vibecontrols/vibe-plugin-agent-backup`.",
+            );
+          }
+          return { status: data.status };
         },
         plain: (data) => {
           const s = data.status;
@@ -271,15 +297,17 @@ export function registerBackupCommands(program: Command): void {
     .description("Test storage connection")
     .option("--json", "Emit JSON")
     .option("--plain", "Force plain text output")
-    .action(async (opts: OutputFlags) => {
+    .option(...AGENT_URL_OPTION)
+    .action(async (opts: BackupFlags) => {
       await runMultimode<{ ok: boolean; message: string }>({
         mode: pickOutputMode(opts),
-        fetchData: async () => {
-          const res = await apiFetch("/api/backup/test-connection", {
-            method: "POST",
-          });
-          return (await res.json()) as { ok: boolean; message: string };
-        },
+        fetchData: () =>
+          call<{ ok: boolean; message: string }>(
+            host,
+            opts,
+            "POST",
+            "/test-connection",
+          ),
         plain: (data) => {
           console.log(
             data.ok

@@ -113,8 +113,8 @@ export const createPlugin: VibePluginFactory = (
     onServerStart: lifecycle.onServerStart,
     onServerStop: lifecycle.onServerStop,
 
-    onCliSetup: (program: unknown) => {
-      registerBackupCommands(program as Command);
+    onCliSetup: (program: unknown, hostServices?: HostServices) => {
+      registerBackupCommands(program as Command, hostServices);
     },
   };
 

@@ -35,6 +35,8 @@ describe("backupFolderName", () => {
   it("drops characters that would split the path and bounds the length", () => {
     expect(backupFolderName("a/b\\c:d", "XY-12")).toBe("a-b-c-d-xy12");
     expect(backupFolderName("   ", null)).toBe("agent");
+    expect(backupFolderName("/myhost/", "a9")).toBe("myhost-a9");
+    expect(backupFolderName("//", null)).toBe("agent");
     expect(backupFolderName("n".repeat(100), "id").length).toBe(64 + 3);
   });
 });

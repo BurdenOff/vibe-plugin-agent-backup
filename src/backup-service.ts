@@ -92,8 +92,13 @@ export class BackupService {
     let recordId: string | null = null;
     try {
       recordId = await this.hostServices.getAgentRecordId();
-    } catch {
-      /* not linked: Custom S3 only, the plain name is unique enough */
+    } catch (err) {
+      // The host reads the id from the agent's own local config, so this
+      // fails only when the host refuses the call; say so in the log rather
+      // than switching folders silently.
+      this.log.warn(
+        `Could not read this agent's workspace record id; backups use the folder '${await this.getAgentName()}': ${err instanceof Error ? err.message : String(err)}`,
+      );
     }
     return backupFolderName(await this.getAgentName(), recordId);
   }

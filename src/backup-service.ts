@@ -469,7 +469,7 @@ export class BackupService {
     return createStorageTarget(
       await this.getConfig(),
       this.hostServices,
-    ).testConnection();
+    ).testConnection(await this.getAgentName());
   }
 
   /**

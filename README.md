@@ -33,7 +33,7 @@ vibe backup config [show | set <key> <value>]
 vibe backup test              # check the storage connection
 ```
 
-Every command talks to the agent this CLI targets. Pass `--agent-url http://localhost:<port>` for another agent on this machine (`vibe list` shows them); its key is found the same way as for the core `vibe` commands, or set `AGENT_API_KEY`. `--json` prints machine-readable output.
+Every command talks to the agent this CLI targets. Pass `--agent-url http://localhost:<port>` for another agent on this machine (`vibe list` shows them); its key is found the same way as for the core `vibe` commands, or set `AGENT_API_KEY` (the older `VIBE_AGENT_API_KEY` still works). A key from the environment is never sent to an agent on another machine unless `VIBECONTROLS_SEND_API_KEY_TO_REMOTE=1` is set. `--json` prints machine-readable output.
 
 ## More
 

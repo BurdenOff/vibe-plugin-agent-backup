@@ -515,8 +515,11 @@ describe("BOFF-33915: each agent identity keeps its own backup folder", () => {
     await svc.setConfig({ storageTarget: "wspace" });
 
     // The presigned PUT goes to storage, not the gateway; answer it here.
-    const put = spyOn(globalThis, "fetch").mockImplementation(async () =>
-      Promise.resolve(new Response(null, { status: 200 })),
+    const put = spyOn(globalThis, "fetch").mockImplementation(
+      Object.assign(
+        async () => Promise.resolve(new Response(null, { status: 200 })),
+        { preconnect: globalThis.fetch.preconnect },
+      ),
     );
     let record: BackupRecord;
     try {

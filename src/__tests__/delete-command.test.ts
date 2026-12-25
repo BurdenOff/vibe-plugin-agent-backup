@@ -18,13 +18,13 @@ const seen: Array<{ url: string; method: string | undefined }> = [];
 let restore: (() => void) | undefined;
 
 function agentAnswers(status: number, body: unknown): void {
-  const spy = spyOn(globalThis, "fetch").mockImplementation(((
-    url: string | URL | Request,
-    init?: RequestInit,
-  ) => {
+  const answer = async (url: string | URL | Request, init?: RequestInit) => {
     seen.push({ url: String(url), method: init?.method });
     return Promise.resolve(new Response(JSON.stringify(body), { status }));
-  }) as typeof fetch);
+  };
+  const spy = spyOn(globalThis, "fetch").mockImplementation(
+    Object.assign(answer, { preconnect: globalThis.fetch.preconnect }),
+  );
   restore = () => spy.mockRestore();
 }
 

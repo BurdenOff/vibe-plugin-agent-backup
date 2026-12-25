@@ -120,6 +120,9 @@ describe("classifyWorkspaceFilesFailure", () => {
     expect(
       classifyWorkspaceFilesFailure("Too many requests, slow down (429)"),
     ).toBe("unavailable");
+    expect(
+      classifyWorkspaceFilesFailure("Request rate limit reached (429)"),
+    ).toBe("unavailable");
   });
 
   it("leaves anything else as other", () => {

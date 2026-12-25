@@ -29,14 +29,17 @@ const UNAUTHENTICATED =
  * wspace-public-gateway quota-messages.ts).
  */
 const QUOTA =
-  /quota|plan does not include|plan's limit|allowance reached|QUOTA_NOT_PROVISIONED|QUOTA_EXHAUSTED|QUOTA_EXCEEDED|limit reached|storage limit/i;
+  /quota|plan does not include|plan's limit|allowance reached|QUOTA_NOT_PROVISIONED|QUOTA_EXHAUSTED|QUOTA_EXCEEDED|storage limit/i;
+/** A transient rate limit, which is not a plan refusal even when it says "limit". */
+const RATE_LIMITED = /too many requests|rate limit/i;
 const UNAVAILABLE =
-  /\(5\d\d\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable|too many requests|rate limit/i;
+  /\(5\d\d\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable/i;
 
 export function classifyWorkspaceFilesFailure(
   message: string,
 ): WorkspaceFilesFailure {
   if (UNAUTHENTICATED.test(message)) return "unauthenticated";
+  if (RATE_LIMITED.test(message)) return "unavailable";
   if (QUOTA.test(message)) return "quota";
   if (PERMISSION.test(message)) return "permission";
   if (UNAVAILABLE.test(message)) return "unavailable";

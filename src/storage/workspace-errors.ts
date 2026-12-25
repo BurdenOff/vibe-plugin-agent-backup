@@ -15,12 +15,23 @@
 
 /** What a refusal means, judged from the status code and wording the gateway uses. */
 export type WorkspaceFilesFailure =
-  "permission" | "unauthenticated" | "unavailable" | "other";
+  "permission" | "unauthenticated" | "quota" | "unavailable" | "other";
 
 const PERMISSION =
   /\(403\)|\b403\b|forbidden|permission|not allowed|access denied|default:deny/i;
 const UNAUTHENTICATED =
   /\(401\)|\b401\b|unauthenticated|unauthori[sz]ed|session expired|credential/i;
+/**
+ * The workspace's plan refused the call: wspace-files-svc checks folders
+ * (platform.folders.count) and stored bytes (platform.files.storage_bytes)
+ * against the plan, and the gateway answers a missing or used-up allowance
+ * with QUOTA_NOT_PROVISIONED or QUOTA_EXHAUSTED and HTTP 429 (wording from
+ * wspace-public-gateway quota-messages.ts).
+ */
+const QUOTA =
+  /quota|plan does not include|plan's limit|allowance reached|QUOTA_NOT_PROVISIONED|QUOTA_EXHAUSTED|QUOTA_EXCEEDED|storage limit/i;
+/** A transient rate limit, which is not a plan refusal even when it says "limit". */
+const RATE_LIMITED = /too many requests|rate limit/i;
 const UNAVAILABLE =
   /\(5\d\d\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable/i;
 
@@ -28,6 +39,8 @@ export function classifyWorkspaceFilesFailure(
   message: string,
 ): WorkspaceFilesFailure {
   if (UNAUTHENTICATED.test(message)) return "unauthenticated";
+  if (RATE_LIMITED.test(message)) return "unavailable";
+  if (QUOTA.test(message)) return "quota";
   if (PERMISSION.test(message)) return "permission";
   if (UNAVAILABLE.test(message)) return "unavailable";
   return "other";
@@ -40,6 +53,8 @@ const MAX_CAUSE_LENGTH = 50;
  * folder name (the agent's name), which has no length limit of its own.
  */
 const MAX_ACTION_LENGTH = 60;
+/** The longest plan refusal that goes into the message (its first sentence). */
+const MAX_QUOTA_CAUSE_LENGTH = 50;
 /** What the web app's Backup tab shows of an error. */
 export const MAX_MESSAGE_LENGTH = 200;
 
@@ -67,6 +82,20 @@ function shortCause(raw: string): string {
   return clip(text, MAX_CAUSE_LENGTH);
 }
 
+/**
+ * The first sentence of a plan refusal, without the gateway prefix and the
+ * status. The rest of the gateway's text ("A workspace admin can review the
+ * plan…") is replaced by the backup-specific next step.
+ */
+function quotaCause(raw: string): string {
+  const text = raw
+    .replace(/^Gateway request failed at \S+:\s+/i, "")
+    .replace(/\s*\(\d{3}\)\s*$/, "")
+    .trim();
+  const sentence = /^(.+?[.!])(\s|$)/.exec(text)?.[1] ?? text;
+  return clip(sentence.replace(/\.$/, ""), MAX_QUOTA_CAUSE_LENGTH);
+}
+
 function describeFailure(
   action: string,
   failure: WorkspaceFilesFailure,
@@ -80,6 +109,8 @@ function describeFailure(
       return `Could not ${step}: the workspace refused this agent's credentials${code}. Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
     case "unauthenticated":
       return `Could not ${step}: the workspace did not accept this agent's credentials${code}. Run 'vibe setup' to link the agent again.`;
+    case "quota":
+      return `Could not ${step}: ${quotaCause(raw)}${code}. Ask a workspace admin to raise the plan's limit, or use Custom S3 storage.`;
     case "unavailable":
       return `Could not ${step}: workspace files is unavailable (${shortCause(raw)}). Check the network, then retry.`;
     case "other":

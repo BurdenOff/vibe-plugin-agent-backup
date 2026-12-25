@@ -178,7 +178,16 @@ export class WspaceStorageTarget implements StorageTarget {
     }>(
       "finish the backup upload",
       `mutation($input:CompleteUploadInput!){completeUpload(input:$input){fileId file{id name size}}}`,
-      { input: { sessionId: session.id, folderId } },
+      // fileSize is required: wspace-files-svc records the stored bytes
+      // against the workspace's file storage quota when the upload completes,
+      // and it must match the size given to initiateUpload.
+      {
+        input: {
+          sessionId: session.id,
+          folderId,
+          fileSize: fileSize.toString(),
+        },
+      },
     );
 
     const fileId = completeResult.completeUpload.fileId;

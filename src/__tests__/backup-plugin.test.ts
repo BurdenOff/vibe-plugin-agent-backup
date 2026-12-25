@@ -142,6 +142,18 @@ function createProfileHarness(
         };
       }
       if (query.includes("completeUpload")) {
+        // Like the gateway: CompleteUploadInput.fileSize is required.
+        const complete = variables?.["input"] as { fileSize?: string };
+        if (!complete?.fileSize) {
+          return {
+            errors: [
+              {
+                message:
+                  'Variable "$input" got invalid value; Field "fileSize" of required type "BigInt!" was not provided.',
+              },
+            ],
+          };
+        }
         const id = lastInitiatedFile?.id ?? `${profileName}-file-${fileSeq++}`;
         return {
           data: {

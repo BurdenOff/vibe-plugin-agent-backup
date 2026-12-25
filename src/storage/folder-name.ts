@@ -31,7 +31,9 @@ export function backupFolderName(
   const name =
     agentName
       .replace(/[/\\:]+/g, "-")
-      .replace(/^[\s-]+|[\s-]+$/g, "")
+      // Leading and trailing dots go too, so "." or ".." can never name a
+      // folder that reads as a relative path.
+      .replace(/^[\s.-]+|[\s.-]+$/g, "")
       .slice(0, MAX_NAME_LENGTH) || "agent";
   const id = (agentRecordId ?? "")
     .replace(/[^A-Za-z0-9]/g, "")

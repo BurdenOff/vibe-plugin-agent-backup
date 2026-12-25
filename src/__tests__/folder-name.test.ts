@@ -37,6 +37,9 @@ describe("backupFolderName", () => {
     expect(backupFolderName("   ", null)).toBe("agent");
     expect(backupFolderName("/myhost/", "a9")).toBe("myhost-a9");
     expect(backupFolderName("//", null)).toBe("agent");
+    expect(backupFolderName("..", null)).toBe("agent");
+    expect(backupFolderName(".", "a9")).toBe("agent-a9");
+    expect(backupFolderName("../host", null)).toBe("host");
     expect(backupFolderName("n".repeat(100), "id").length).toBe(64 + 3);
   });
 });

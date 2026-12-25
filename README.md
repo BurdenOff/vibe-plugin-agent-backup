@@ -29,6 +29,7 @@ vibe backup status            # scheduler, target, last and next backup
 vibe backup run [--force]     # back up now (--force skips change detection)
 vibe backup list [--limit n]
 vibe backup restore <id> [--dry-run]
+vibe backup delete <id> [--yes]   # remove a backup and its stored file (alias: rm)
 vibe backup config [show | set <key> <value>]
 vibe backup test              # check the storage connection
 ```

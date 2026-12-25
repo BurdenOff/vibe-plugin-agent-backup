@@ -25,10 +25,11 @@ const UNAUTHENTICATED =
  * The workspace's plan refused the call: wspace-files-svc checks folders
  * (platform.folders.count) and stored bytes (platform.files.storage_bytes)
  * against the plan, and the gateway answers a missing or used-up allowance
- * with QUOTA_NOT_PROVISIONED / QUOTA_EXCEEDED and HTTP 429.
+ * with QUOTA_NOT_PROVISIONED or QUOTA_EXHAUSTED and HTTP 429 (wording from
+ * wspace-public-gateway quota-messages.ts).
  */
 const QUOTA =
-  /quota|plan does not include|QUOTA_NOT_PROVISIONED|QUOTA_EXCEEDED|limit reached|storage limit/i;
+  /quota|plan does not include|plan's limit|allowance reached|QUOTA_NOT_PROVISIONED|QUOTA_EXHAUSTED|QUOTA_EXCEEDED|limit reached|storage limit/i;
 const UNAVAILABLE =
   /\(5\d\d\)|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|fetch failed|timed out|unreachable|too many requests|rate limit/i;
 

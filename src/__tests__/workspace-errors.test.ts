@@ -104,6 +104,14 @@ describe("classifyWorkspaceFilesFailure", () => {
       "quota",
     );
     expect(
+      classifyWorkspaceFilesFailure(
+        "You have reached your plan's limit for file storage. Free some up or upgrade your plan to add more. (429)",
+      ),
+    ).toBe("quota");
+    expect(
+      classifyWorkspaceFilesFailure("Free usage allowance reached (429)"),
+    ).toBe("quota");
+    expect(
       classifyWorkspaceFilesFailure("QUOTA_EXCEEDED: storage limit reached"),
     ).toBe("quota");
   });

@@ -34,7 +34,9 @@ beforeEach(() => {
 
 afterEach(() => {
   server.stop(true);
-  process.exitCode = savedExitCode;
+  // Assigning undefined does not clear an exit code that was set, and a
+  // leftover 1 would fail the whole test run: put back 0 instead.
+  process.exitCode = savedExitCode ?? 0;
 });
 
 function hostFor(baseUrl: string): HostServices {

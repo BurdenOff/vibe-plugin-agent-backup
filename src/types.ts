@@ -145,5 +145,9 @@ export interface StorageTarget {
   list(
     agentName: string,
   ): Promise<Array<{ path: string; size: number; lastModified: string }>>;
-  testConnection(): Promise<{ ok: boolean; message: string }>;
+  /**
+   * Check that backups can be stored. `agentName`, when given, is the agent
+   * whose backup location the check prepares.
+   */
+  testConnection(agentName?: string): Promise<{ ok: boolean; message: string }>;
 }

@@ -2,7 +2,7 @@
 
 <!-- VIBECONTROLS_OSS_BODY_START -->
 
-> Back up Skalex-backed agent state to S3 or any custom storage — restore on demand.
+> Back up the agent's database to workspace files or your own S3 bucket — restore on demand.
 
 ## Install
 

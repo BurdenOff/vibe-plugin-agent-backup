@@ -34,7 +34,7 @@
     "url": "https://github.com/tvvignesh"
   },
   "license": "MIT",
-  "description": "Agent storage backup/restore plugin — back up Skalex-backed agent state to S3 or custom storage",
+  "description": "Agent backup and restore plugin — back up the agent's database to workspace files or your own S3 bucket",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1161.0",
     "@vibecontrols/plugin-sdk": "2026.601.1"

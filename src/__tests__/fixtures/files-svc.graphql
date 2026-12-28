@@ -1,0 +1,260 @@
+# The part of the wspace-files-svc schema this plugin uses, copied from its generated .hive-schema.graphql
+# (commit ce1ebfc3). Only the operations this plugin calls and the types they use; without
+# descriptions and directives. The tests check every call against it, so a required input field that
+# is missing fails here as it does on the gateway. Copy it again when wspace-files-svc changes them.
+
+type Query {
+  getFileDownloadUrl(asAttachment: Boolean, expiresIn: Int, id: ID!): String!
+  getFilesInFolder(folderId: ID, pagination: PaginationInput): FileList!
+  getFoldersInFolder(folderId: ID, pagination: PaginationInput): FolderList!
+  getStorageUsage: StorageUsage
+}
+
+type FileList {
+  files: [File!]!
+  hasMore: Boolean!
+  limit: Int!
+  page: Int!
+  total: Int!
+}
+
+type File {
+  canCopy: Boolean
+  canDelete: Boolean
+  canMove: Boolean
+  canRead: Boolean
+  canShare: Boolean
+  canUpdate: Boolean
+  createdAt: DateTime!
+  description: String
+  downloadCount: Int!
+  downloadUrl: String
+  extension: String!
+  folder: Folder
+  folderId: ID
+  id: ID!
+  managedBy: String
+  mediaKind: FileMediaKind!
+  mimeType: String!
+  name: String!
+  publicUrl: String
+  retentionClass: FileRetentionClass!
+  retentionExpiresAt: DateTime
+  s3Bucket: String!
+  s3Key: String!
+  sha256Hash: String
+  sha256Provenance: FileSha256Provenance!
+  size: BigInt!
+  starred: Boolean!
+  status: FileStatus!
+  storageTier: FileStorageTier!
+  storageTierChangedAt: DateTime
+  storageTierLastError: String
+  storageTierRequestedAt: DateTime
+  storageTierTarget: FileStorageTier
+  tags: JSON!
+  updatedAt: DateTime!
+  uploadedById: ID!
+  viewCount: Int!
+  visibility: FileVisibility!
+  workspaceId: ID!
+}
+
+scalar DateTime
+
+type Folder {
+  canDelete: Boolean
+  canMove: Boolean
+  canRead: Boolean
+  canShare: Boolean
+  canUpdate: Boolean
+  color: String
+  createdAt: DateTime!
+  createdById: ID!
+  defaultRetentionClass: FileRetentionClass
+  description: String
+  files: [File!]
+  filesCount: Int
+  icon: String
+  id: ID!
+  level: Int!
+  managedBy: String
+  name: String!
+  parentFolder: Folder
+  parentFolderId: ID
+  path: String!
+  starred: Boolean!
+  status: FolderStatus!
+  storageArchiveAfterDays: Int
+  storageInfrequentAfterDays: Int
+  subFolders: [Folder!]
+  subfoldersCount: Int
+  tags: JSON!
+  updatedAt: DateTime!
+  visibility: FileVisibility!
+  workspaceId: ID!
+}
+
+enum FileRetentionClass {
+  ARCHIVE_90D
+  ARCHIVE_365D
+  EPHEMERAL_1D
+  EPHEMERAL_7D
+  EPHEMERAL_30D
+  STANDARD
+}
+
+enum FolderStatus {
+  ACTIVE
+  ARCHIVED
+  DELETED
+}
+
+scalar JSON
+
+enum FileVisibility {
+  PRIVATE
+  PUBLIC
+  TEAM
+  WORKSPACE
+}
+
+enum FileMediaKind {
+  AUDIO
+  DOCUMENT
+  GAUSSIAN_SPLAT
+  IMAGE
+  MESH
+  OTHER
+  POINT_CLOUD
+  VIDEO
+}
+
+enum FileSha256Provenance {
+  CLIENT_DECLARED
+  NONE
+  STORAGE_VERIFIED
+  UNKNOWN
+}
+
+scalar BigInt
+
+enum FileStatus {
+  ACTIVE
+  ARCHIVED
+  DELETED
+  UPLOADING
+}
+
+enum FileStorageTier {
+  ARCHIVE_INSTANT
+  INFREQUENT_ACCESS
+  STANDARD
+}
+
+input PaginationInput {
+  cursor: String
+  limit: Int = 50
+  offset: Int = 0
+}
+
+type FolderList {
+  folders: [Folder!]!
+  hasMore: Boolean!
+  limit: Int!
+  page: Int!
+  total: Int!
+}
+
+type StorageUsage {
+  activeFiles: Int!
+  archivedFiles: Int!
+  deletedFiles: Int!
+  filesCount: Int!
+  foldersCount: Int!
+  lastUpdated: DateTime!
+  totalSize: String!
+  workspaceId: ID!
+}
+
+type Mutation {
+  completeUpload(input: CompleteUploadInput!): CompleteUploadResponse!
+  deleteFile(id: ID!): Boolean!
+  ensureFolderByPath(path: String!): Folder!
+  initiateUpload(input: InitiateUploadInput!): UploadSessionWithUrls!
+}
+
+type CompleteUploadResponse {
+  file: File!
+  fileId: ID!
+  message: String
+  session: UploadSession!
+}
+
+type UploadSession {
+  completedAt: DateTime
+  expiresAt: DateTime!
+  fileId: ID
+  fileName: String!
+  fileSize: BigInt!
+  id: ID!
+  maxFileSize: BigInt
+  mimeType: String!
+  partSize: Int!
+  s3Bucket: String
+  s3Key: String
+  startedAt: DateTime!
+  startedById: ID!
+  status: UploadStatus!
+  totalParts: Int!
+  updatedAt: DateTime!
+  uploadId: String!
+  uploadProgress: Float!
+  uploadType: UploadType!
+  uploadedParts: Int!
+  workspaceId: ID!
+}
+
+enum UploadStatus {
+  ABORTED
+  COMPLETED
+  EXPIRED
+  FAILED
+  FINALIZED
+  IN_PROGRESS
+}
+
+enum UploadType {
+  DIRECT
+  MULTIPART
+  RESUMABLE
+}
+
+input CompleteUploadInput {
+  description: String
+  fileSize: BigInt!
+  folderId: ID
+  sessionId: ID!
+  sha256Hash: String
+  tags: JSON
+}
+
+type UploadSessionWithUrls {
+  hasMorePartUrls: Boolean!
+  multipartUploadId: String
+  session: UploadSession!
+  uploadUrl: String
+}
+
+input InitiateUploadInput {
+  extension: String!
+  fileName: String!
+  fileSize: BigInt!
+  folderId: ID
+  maxFileSize: BigInt
+  mimeType: String!
+  presignInitialParts: Int
+  retentionClass: FileRetentionClass
+  sha256Hash: String
+  visibility: FileVisibility
+}

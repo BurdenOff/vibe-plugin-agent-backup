@@ -84,8 +84,8 @@ export class BackupService {
   }
 
   /**
-   * The folder this agent's backups go to: its name plus a short piece of its
-   * workspace record id, so no two agent identities share a folder (see
+   * The name this agent's backups are kept under: its name plus a short piece
+   * of its workspace record id, so no two agent identities share it (see
    * {@link backupFolderName}).
    */
   async getStorageFolderName(): Promise<string> {
@@ -95,9 +95,9 @@ export class BackupService {
     } catch (err) {
       // The host reads the id from the agent's own local config, so this
       // fails only when the host refuses the call; say so in the log rather
-      // than switching folders silently.
+      // than switching names silently.
       this.log.warn(
-        `Could not read this agent's workspace record id; backups use the folder '${await this.getAgentName()}': ${err instanceof Error ? err.message : String(err)}`,
+        `Could not read this agent's workspace record id; backups are kept under the name '${await this.getAgentName()}': ${err instanceof Error ? err.message : String(err)}`,
       );
     }
     return backupFolderName(await this.getAgentName(), recordId);

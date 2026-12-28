@@ -56,7 +56,7 @@ describe("a refusal on another identity's backup folder", () => {
     const error = new WorkspaceFilesError("start the backup upload", RAW);
     expect(error.failure).toBe("folder");
     expect(error.message).toBe(
-      "Could not start the backup upload: another agent owns this backup folder (403). Remove it under backups/vibecontrols/agents in Files, or use Custom S3 storage.",
+      "Could not start the backup upload: this agent may not save into the backup folder (403). Ask a workspace admin to contact support, or use Custom S3 storage.",
     );
     expect(error.message).not.toContain("vibe setup");
     expect(error.detail).toBe(RAW);

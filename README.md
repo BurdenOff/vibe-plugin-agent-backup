@@ -34,7 +34,7 @@ vibe backup config [show | set <key> <value>]
 vibe backup test              # check the storage connection
 ```
 
-Workspace storage (the default target) keeps backups in the workspace's files under `backups/vibecontrols/agents/<agent>-<id>`, where `<id>` is the first eight characters of the agent's workspace record id. Each linked agent therefore writes only to a folder it created itself, even when two agents share a machine or a machine is linked again. The workspace's plan must include folders and file storage. When it does not, `vibe backup test` and `vibe backup run` say so and name the next step: a workspace admin raises the plan's limit, or you switch to Custom S3 storage:
+Workspace storage (the default target) keeps the backups of every agent in one folder of the workspace's files, `VibeControls/Agent Backups`. A file is named `<agent>-<id>-<time>.vcbackup`, where `<id>` is the first eight characters of the agent's workspace record id, so the backups of two agents stay apart even when they share a machine or a machine is linked again. A backup is private to the agent that made it, and the folder does not count towards the plan's folder limit. Backups made by earlier versions stay in `backups/vibecontrols/agents/<agent>-<id>` and can still be restored and deleted. The workspace's plan must include file storage. When it does not, `vibe backup test` and `vibe backup run` say so and name the next step: a workspace admin raises the plan's limit, or you switch to Custom S3 storage:
 
 ```bash
 # s3.json: {"endpoint": "https://s3.<region>.amazonaws.com", "bucket": "...", "region": "...",

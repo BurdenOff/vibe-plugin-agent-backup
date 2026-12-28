@@ -111,17 +111,8 @@ function createProfileHarness(
       if (query.includes("getFoldersInFolder")) {
         return { data: { getFoldersInFolder: { folders: [] } } as T };
       }
-      if (query.includes("createFolder")) {
-        const input = variables?.["input"] as { name: string };
-        return {
-          data: {
-            createFolder: {
-              id: `folder-${input.name}`,
-              name: input.name,
-              path: `/${input.name}`,
-            },
-          } as T,
-        };
+      if (query.includes("ensureFolderByPath")) {
+        return { data: { ensureFolderByPath: { id: "folder-backups" } } as T };
       }
       if (query.includes("initiateUpload")) {
         if (harness.failUpload) {
@@ -494,10 +485,10 @@ describe("BOFF-17620: per-profile isolation across concurrent agent profiles", (
   });
 });
 
-describe("BOFF-33915: each agent identity keeps its own backup folder", () => {
-  it("uploads into <name>-<record id> and Test Connection names that folder", async () => {
+describe("BOFF-33915: each agent identity keeps its own backups", () => {
+  it("saves as <name>-<record id>-<time> and Test Connection names that place", async () => {
     const harness = createProfileHarness("folder", "ws-1");
-    const created: string[] = [];
+    const folders: unknown[] = [];
     const query = harness.hostServices.workspaceQuery.bind(
       harness.hostServices,
     );
@@ -505,8 +496,7 @@ describe("BOFF-33915: each agent identity keeps its own backup folder", () => {
       q: string,
       variables?: Record<string, unknown>,
     ) => {
-      if (q.includes("createFolder"))
-        created.push((variables?.["input"] as { name: string }).name);
+      if (/createFolder|ensureFolderByPath/.test(q)) folders.push(variables);
       return query<T>(q, variables);
     };
     harness.hostServices.getAgentRecordId = async () =>
@@ -527,21 +517,16 @@ describe("BOFF-33915: each agent identity keeps its own backup folder", () => {
     } finally {
       put.mockRestore();
     }
-    expect(created).toEqual([
-      "backups",
-      "vibecontrols",
-      "agents",
-      "agent-folder-a9edaeab",
-    ]);
-    expect(record.storagePath).toStartWith(
-      "backups/vibecontrols/agents/agent-folder-a9edaeab/",
+    expect(folders).toEqual([{ path: "/VibeControls/Agent Backups" }]);
+    expect(record.storagePath).toMatch(
+      /^VibeControls\/Agent Backups\/agent-folder-a9edaeab-\d{4}-[\dT-]+Z\.vcbackup$/,
     );
     // The record keeps the agent's readable name for the app's list.
     expect(record.agentName).toBe("agent-folder");
 
     const result = await svc.testConnection();
     expect(result.message).toContain(
-      "backups/vibecontrols/agents/agent-folder-a9edaeab",
+      "'VibeControls/Agent Backups' as agent-folder-a9edaeab-",
     );
   });
 

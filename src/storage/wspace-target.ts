@@ -8,30 +8,68 @@ import {
 } from "./workspace-errors.js";
 
 const LOG_SOURCE = "backup:wspace-target";
-const BACKUP_FOLDER_HIERARCHY = ["backups", "vibecontrols", "agents"];
+/**
+ * The one folder in workspace files that every agent saves its backups in.
+ * wspace-files-svc lets each agent save there, keeps a file private to the
+ * agent that saved it, and does not count the folder towards the plan's folder
+ * limit. A folder per agent did count, so a backup was refused in a workspace
+ * whose folder limit was full (BOFF-36306). The file name starts with the
+ * agent's own name instead.
+ */
+const BACKUP_FOLDER = "VibeControls/Agent Backups";
+/**
+ * Where backups went before: a folder per agent below this one. Backups that
+ * are already there stay there and can still be restored, listed and deleted.
+ */
+const OLD_BACKUP_FOLDERS = ["backups", "vibecontrols", "agents"];
+const OLD_BACKUP_FOLDER = OLD_BACKUP_FOLDERS.join("/");
+const BACKUP_EXTENSION = ".vcbackup";
+/** The largest page wspace-files-svc answers with. */
+const PAGE_SIZE = 100;
+
+interface FolderEntry {
+  id: string;
+  name: string;
+}
+
+interface FileEntry {
+  id: string;
+  name: string;
+  size: string;
+  createdAt: string;
+}
+
+interface Page<T> {
+  items: T[];
+  hasMore: boolean;
+}
 
 /**
- * Extracts the agent folder name from a storage path of the form
+ * Extracts the agent folder name from an old storage path of the form
  * `backups/vibecontrols/agents/<agent>/<file>`. Throws when the path has no
  * parent segment instead of silently resolving an "undefined" folder.
  */
-function agentNameFromStoragePath(storagePath: string): string {
+function agentNameFromOldStoragePath(storagePath: string): string {
   const agentName = storagePath.split("/").slice(-2, -1)[0];
   if (!agentName)
     throw new Error(`Invalid backup storage path: '${storagePath}'`);
   return agentName;
 }
 
-interface FolderResult {
-  id: string;
-  name: string;
-  path: string;
+/**
+ * True for a file in the shared folder that this agent name saved. What follows
+ * the name has to be the time of the backup, so the agent `box` never takes a
+ * backup of the agent `box-1a2b3c4d` for its own.
+ */
+function isBackupOf(agentName: string, fileName: string): boolean {
+  if (!fileName.startsWith(`${agentName}-`)) return false;
+  const rest = fileName.slice(agentName.length + 1);
+  return /^\d{4}-\d{2}-\d{2}T[\dZ-]+\.vcbackup$/.test(rest);
 }
 
 export class WspaceStorageTarget implements StorageTarget {
   private hostServices: AgentHostServices;
   private log: BoundLogger;
-  private folderCache = new Map<string, string>();
 
   constructor(hostServices: AgentHostServices) {
     this.hostServices = hostServices;
@@ -74,57 +112,88 @@ export class WspaceStorageTarget implements StorageTarget {
       );
   }
 
-  private async ensureFolderHierarchy(agentName: string): Promise<string> {
-    const folders = [...BACKUP_FOLDER_HIERARCHY, agentName];
-    let parentFolderId: string | undefined;
+  /**
+   * The shared backup folder; made on first use, by whichever agent comes first.
+   * It is private to that agent, so the others cannot look it up in a list of
+   * folders. This call gives every agent the same folder.
+   */
+  private async ensureBackupFolder(): Promise<string> {
+    const result = await this.call<{ ensureFolderByPath: { id: string } }>(
+      "prepare the backup folder",
+      `mutation($path:String!){ensureFolderByPath(path:$path){id}}`,
+      { path: `/${BACKUP_FOLDER}` },
+    );
+    return result.ensureFolderByPath.id;
+  }
 
-    for (const folderName of folders) {
-      const cacheKey = parentFolderId
-        ? `${parentFolderId}/${folderName}`
-        : folderName;
-      if (this.folderCache.has(cacheKey)) {
-        parentFolderId = this.folderCache.get(cacheKey)!;
-        continue;
-      }
-
-      const findResult = await this.call<{
-        getFoldersInFolder: {
-          folders: Array<{ id: string; name: string; path: string }>;
-        };
-      }>(
-        `look up the backup folder '${folderName}'`,
-        `query($folderId:ID,$pagination:PaginationInput){getFoldersInFolder(folderId:$folderId,pagination:$pagination){folders{id name path}}}`,
-        { folderId: parentFolderId ?? null, pagination: { limit: 100 } },
-      );
-
-      const existing = findResult.getFoldersInFolder?.folders?.find(
-        (f) => f.name === folderName,
-      );
-      if (existing) {
-        this.folderCache.set(cacheKey, existing.id);
-        parentFolderId = existing.id;
-        continue;
-      }
-
-      const createResult = await this.call<{
-        createFolder: FolderResult;
-      }>(
-        `create the backup folder '${folderName}'`,
-        `mutation($input:CreateFolderInput!){createFolder(input:$input){id name path}}`,
-        {
-          input: {
-            name: folderName,
-            parentFolderId: parentFolderId ?? null,
-            visibility: "WORKSPACE",
-          },
-        },
-      );
-
-      const created = createResult.createFolder;
-      this.folderCache.set(cacheKey, created.id);
-      parentFolderId = created.id;
+  /** Every entry of a paged list, or the entries up to the one `until` accepts. */
+  private async collect<T>(
+    load: (offset: number) => Promise<Page<T>>,
+    until?: (item: T) => boolean,
+  ): Promise<T[]> {
+    const all: T[] = [];
+    for (;;) {
+      const { items, hasMore } = await load(all.length);
+      all.push(...items);
+      if (!hasMore || items.length === 0 || (until && items.some(until)))
+        return all;
     }
-    return parentFolderId!;
+  }
+
+  /** A folder by its name, or null. Never makes a folder. */
+  private async findFolder(
+    name: string,
+    parentId: string | null,
+  ): Promise<string | null> {
+    const isWanted = (folder: FolderEntry): boolean => folder.name === name;
+    const folders = await this.collect<FolderEntry>(async (offset) => {
+      const { getFoldersInFolder: page } = await this.call<{
+        getFoldersInFolder: { folders: FolderEntry[]; hasMore: boolean };
+      }>(
+        `look up the backup folder '${name}'`,
+        `query($folderId:ID,$pagination:PaginationInput){getFoldersInFolder(folderId:$folderId,pagination:$pagination){folders{id name}hasMore}}`,
+        { folderId: parentId, pagination: { limit: PAGE_SIZE, offset } },
+      );
+      return { items: page.folders, hasMore: page.hasMore };
+    }, isWanted);
+    return folders.find(isWanted)?.id ?? null;
+  }
+
+  /** The folder an agent had for itself before, or null. */
+  private async findOldFolder(agentName: string): Promise<string | null> {
+    let folderId: string | null = null;
+    for (const name of [...OLD_BACKUP_FOLDERS, agentName]) {
+      folderId = await this.findFolder(name, folderId);
+      if (!folderId) return null;
+    }
+    return folderId;
+  }
+
+  private filesIn(
+    folderId: string,
+    until?: (file: FileEntry) => boolean,
+  ): Promise<FileEntry[]> {
+    return this.collect<FileEntry>(async (offset) => {
+      const { getFilesInFolder: page } = await this.call<{
+        getFilesInFolder: { files: FileEntry[]; hasMore: boolean };
+      }>(
+        "list the backup files",
+        `query($folderId:ID,$pagination:PaginationInput){getFilesInFolder(folderId:$folderId,pagination:$pagination){files{id name size createdAt}hasMore}}`,
+        { folderId, pagination: { limit: PAGE_SIZE, offset } },
+      );
+      return { items: page.files, hasMore: page.hasMore };
+    }, until);
+  }
+
+  /** The stored file of a backup, in the shared folder or in the agent's old one. */
+  private async findFile(storagePath: string): Promise<FileEntry | undefined> {
+    const folderId = storagePath.startsWith(`${BACKUP_FOLDER}/`)
+      ? await this.ensureBackupFolder()
+      : await this.findOldFolder(agentNameFromOldStoragePath(storagePath));
+    if (!folderId) return undefined;
+    const isWanted = (file: FileEntry): boolean =>
+      file.name === basename(storagePath);
+    return (await this.filesIn(folderId, isWanted)).find(isWanted);
   }
 
   async upload(
@@ -134,10 +203,10 @@ export class WspaceStorageTarget implements StorageTarget {
   ): Promise<{ storagePath: string; fileId?: string }> {
     this.requireGateway();
 
-    const folderId = await this.ensureFolderHierarchy(agentName);
+    const folderId = await this.ensureBackupFolder();
     this.log.info(`Backup folder ready: ${folderId}`);
 
-    const fileName = `agent-${timestamp}.vcbackup`;
+    const fileName = `${agentName}-${timestamp}${BACKUP_EXTENSION}`;
     const fileBuffer = readFileSync(filePath);
     const fileSize = statSync(filePath).size;
 
@@ -192,32 +261,15 @@ export class WspaceStorageTarget implements StorageTarget {
 
     const fileId = completeResult.completeUpload.fileId;
     this.log.info(`Backup uploaded: fileId=${fileId}`);
-    return {
-      storagePath: `backups/vibecontrols/agents/${agentName}/${fileName}`,
-      fileId,
-    };
+    return { storagePath: `${BACKUP_FOLDER}/${fileName}`, fileId };
   }
 
   async download(storagePath: string, targetPath: string): Promise<void> {
     this.requireGateway();
-    const fileName = basename(storagePath);
-    const agentName = agentNameFromStoragePath(storagePath);
-    const folderId = await this.ensureFolderHierarchy(agentName);
-
-    const filesResult = await this.call<{
-      getFilesInFolder: { files: Array<{ id: string; name: string }> };
-    }>(
-      "list the backup files",
-      `query($folderId:ID,$pagination:PaginationInput){getFilesInFolder(folderId:$folderId,pagination:$pagination){files{id name}}}`,
-      { folderId, pagination: { limit: 200 } },
-    );
-
-    const file = filesResult.getFilesInFolder?.files?.find(
-      (f) => f.name === fileName,
-    );
+    const file = await this.findFile(storagePath);
     if (!file)
       throw new Error(
-        `Backup file not found in workspace files: ${fileName}. It may have been deleted; pick another backup from the list.`,
+        `Backup file not found in workspace files: ${basename(storagePath)}. It may have been deleted; pick another backup from the list.`,
       );
 
     const urlResult = await this.call<{ getFileDownloadUrl: string }>(
@@ -238,19 +290,7 @@ export class WspaceStorageTarget implements StorageTarget {
   async delete(storagePath: string, fileId?: string): Promise<void> {
     this.requireGateway();
     if (!fileId) {
-      const fileName = basename(storagePath);
-      const agentName = agentNameFromStoragePath(storagePath);
-      const folderId = await this.ensureFolderHierarchy(agentName);
-      const filesResult = await this.call<{
-        getFilesInFolder: { files: Array<{ id: string; name: string }> };
-      }>(
-        "list the backup files before deleting one",
-        `query($folderId:ID,$pagination:PaginationInput){getFilesInFolder(folderId:$folderId,pagination:$pagination){files{id name}}}`,
-        { folderId, pagination: { limit: 200 } },
-      );
-      const file = filesResult.getFilesInFolder?.files?.find(
-        (f) => f.name === fileName,
-      );
+      const file = await this.findFile(storagePath);
       if (!file) return;
       fileId = file.id;
     }
@@ -271,27 +311,19 @@ export class WspaceStorageTarget implements StorageTarget {
   ): Promise<Array<{ path: string; size: number; lastModified: string }>> {
     if (!this.hostServices.isGatewayConfigured()) return [];
     try {
-      const folderId = await this.ensureFolderHierarchy(agentName);
-      const filesResult = await this.call<{
-        getFilesInFolder: {
-          files: Array<{
-            id: string;
-            name: string;
-            size: string;
-            createdAt: string;
-          }>;
-        };
-      }>(
-        "list the backup files",
-        `query($folderId:ID,$pagination:PaginationInput){getFilesInFolder(folderId:$folderId,pagination:$pagination){files{id name size createdAt}}}`,
-        { folderId, pagination: { limit: 200 } },
-      );
-      return (filesResult.getFilesInFolder?.files ?? [])
-        .filter((f) => f.name.endsWith(".vcbackup"))
-        .map((f) => ({
-          path: `backups/vibecontrols/agents/${agentName}/${f.name}`,
-          size: parseInt(f.size, 10) || 0,
-          lastModified: f.createdAt,
+      const backups = (await this.filesIn(await this.ensureBackupFolder()))
+        .filter((file) => isBackupOf(agentName, file.name))
+        .map((file) => ({ file, folder: BACKUP_FOLDER }));
+      const oldFolderId = await this.findOldFolder(agentName);
+      if (oldFolderId)
+        for (const file of await this.filesIn(oldFolderId))
+          if (file.name.endsWith(BACKUP_EXTENSION))
+            backups.push({ file, folder: `${OLD_BACKUP_FOLDER}/${agentName}` });
+      return backups
+        .map(({ file, folder }) => ({
+          path: `${folder}/${file.name}`,
+          size: parseInt(file.size, 10) || 0,
+          lastModified: file.createdAt,
         }))
         .sort((a, b) => b.lastModified.localeCompare(a.lastModified));
     } catch (err) {
@@ -326,13 +358,12 @@ export class WspaceStorageTarget implements StorageTarget {
       );
       if (!agentName)
         return { ok: true, message: "Connected to workspace files" };
-      // Reading usage does not prove the agent may create its folder, so the
-      // check also walks (and creates, the first time) the folders backups
-      // go to: backups/vibecontrols/agents/<agent>.
-      await this.ensureFolderHierarchy(agentName);
+      // Reading usage does not prove the agent may prepare the backup folder,
+      // so the check does that too (it makes the folder the first time).
+      await this.ensureBackupFolder();
       return {
         ok: true,
-        message: `Connected to workspace files; backups go to backups/vibecontrols/agents/${agentName}`,
+        message: `Connected to workspace files; backups go to '${BACKUP_FOLDER}' as ${agentName}-<time>${BACKUP_EXTENSION}`,
       };
     } catch (err) {
       return {

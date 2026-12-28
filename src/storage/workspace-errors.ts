@@ -25,11 +25,11 @@ export type WorkspaceFilesFailure =
 const PERMISSION =
   /\(403\)|\b403\b|forbidden|permission|not allowed|access denied|default:deny/i;
 /**
- * wspace-files-svc refused the folder itself: the agent may use workspace
- * files, but the backup folder was created by another identity (an agent that
- * was removed and linked again, or another agent with the same name), and
- * only its creator may write to it ("You do not have EDIT permission on this
- * folder").
+ * wspace-files-svc refused the folder itself ("You do not have EDIT permission
+ * on this folder"): the agent may use workspace files, but not save into this
+ * folder. Every agent may save into the shared backup folder, so this is
+ * unexpected; it was common when each agent had a folder that only the identity
+ * that made it could write to (BOFF-33915).
  */
 const FOLDER_PERMISSION = /permission on this folder/i;
 const UNAUTHENTICATED =
@@ -122,7 +122,7 @@ function describeFailure(
     case "permission":
       return `Could not ${step}: the workspace refused this agent's credentials${code}. Try again in 10 minutes, run 'vibe setup' to relink, or use Custom S3 storage.`;
     case "folder":
-      return `Could not ${step}: another agent owns this backup folder${code}. Remove it under backups/vibecontrols/agents in Files, or use Custom S3 storage.`;
+      return `Could not ${step}: this agent may not save into the backup folder${code}. Ask a workspace admin to contact support, or use Custom S3 storage.`;
     case "unauthenticated":
       return `Could not ${step}: the workspace did not accept this agent's credentials${code}. Run 'vibe setup' to link the agent again.`;
     case "quota":

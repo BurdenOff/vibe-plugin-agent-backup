@@ -1,7 +1,8 @@
 /**
- * The folder an agent keeps its backups in, under
- * `backups/vibecontrols/agents/` in workspace files (and the matching key
- * prefix in Custom S3).
+ * The name an agent's backups are kept under: the start of the file name in
+ * workspace files, and the folder in Custom S3. Before BOFF-36306 it was the
+ * agent's own folder below `backups/vibecontrols/agents/` in workspace files,
+ * and older backups are still found there by this name.
  *
  * The folder used to be named after the agent's name alone, which defaults to
  * the machine's host name. Two agent identities then shared one folder: a
@@ -12,8 +13,7 @@
  * (BOFF-33915, seen on the Linux test machine on 25 December).
  *
  * The agent's workspace record id is unique per link, so a short piece of it
- * keeps the folder the agent's own while the name stays readable in the Files
- * screen. An agent that is not linked (Custom S3 only) has no record id and
+ * keeps the backups of two agents apart while the name stays readable. An agent that is not linked (Custom S3 only) has no record id and
  * keeps the plain name.
  */
 

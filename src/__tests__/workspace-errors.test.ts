@@ -235,52 +235,28 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
   it("Test Connection also proves the backup folder can be prepared", async () => {
     const { host, calls } = stubHost({
       getStorageUsage: { data: { getStorageUsage: { totalSize: "0" } } },
-      getFoldersInFolder: { data: { getFoldersInFolder: { folders: [] } } },
-      createFolder: {
+      ensureFolderByPath: {
         errors: [{ message: "You don't have permission to do that." }],
       },
     });
     const result = await new WspaceStorageTarget(host).testConnection("laptop");
     expect(result.ok).toBe(false);
-    expect(result.message).toContain(
-      "Could not create the backup folder 'backups':",
-    );
-    expect(calls).toEqual([
-      "getStorageUsage",
-      "getFoldersInFolder",
-      "createFolder",
-    ]);
+    expect(result.message).toContain("Could not prepare the backup folder:");
+    expect(calls).toEqual(["getStorageUsage", "ensureFolderByPath"]);
   });
 
   it("Test Connection names the backup location when everything works", async () => {
-    let folderSeq = 0;
-    const { host } = stubHost({
+    const { host, calls } = stubHost({
       getStorageUsage: { data: { getStorageUsage: { totalSize: "0" } } },
-      getFoldersInFolder: { data: { getFoldersInFolder: { folders: [] } } },
+      ensureFolderByPath: { data: { ensureFolderByPath: { id: "f1" } } },
     });
-    const query = host.workspaceQuery.bind(host);
-    host.workspaceQuery = async <T>(
-      q: string,
-      variables?: Record<string, unknown>,
-    ) => {
-      if (q.includes("createFolder")) {
-        folderSeq += 1;
-        const input = variables?.["input"] as { name: string };
-        return {
-          data: {
-            createFolder: { id: `f${folderSeq}`, name: input.name, path: "" },
-          } as T,
-        };
-      }
-      return query<T>(q, variables);
-    };
     const result = await new WspaceStorageTarget(host).testConnection("laptop");
     expect(result).toEqual({
       ok: true,
       message:
-        "Connected to workspace files; backups go to backups/vibecontrols/agents/laptop",
+        "Connected to workspace files; backups go to 'VibeControls/Agent Backups' as laptop-<time>.vcbackup",
     });
-    expect(folderSeq).toBe(4);
+    expect(calls).toEqual(["getStorageUsage", "ensureFolderByPath"]);
   });
 
   it("Test Connection on an unlinked agent says how to link it", async () => {
@@ -291,13 +267,13 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
     expect(calls).toEqual([]);
   });
 
-  it("Backup Now fails with the explained error when the folder lookup is refused", async () => {
+  it("Backup Now fails with the explained error when the backup folder is refused", async () => {
     const dir = mkdtempSync(join(tmpdir(), "bk-err-"));
     try {
       const file = join(dir, "snap.db");
       writeFileSync(file, "x");
       const { host, calls } = stubHost({
-        getFoldersInFolder: new Error(FORBIDDEN),
+        ensureFolderByPath: new Error(FORBIDDEN),
       });
       const error = await new WspaceStorageTarget(host)
         .upload(file, "laptop", "2026-12-25T00-00-00-000Z")
@@ -307,10 +283,10 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
         );
       expect(error).toBeInstanceOf(WorkspaceFilesError);
       expect((error as WorkspaceFilesError).message).toContain(
-        "Could not look up the backup folder 'backups':",
+        "Could not prepare the backup folder:",
       );
-      // A refused lookup stops there instead of trying to create folders anyway.
-      expect(calls).toEqual(["getFoldersInFolder"]);
+      // A refused folder stops there instead of starting an upload anyway.
+      expect(calls).toEqual(["ensureFolderByPath"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -332,18 +308,8 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
         variables?: Record<string, unknown>,
       ) => {
         const input = (variables?.["input"] ?? {}) as Record<string, unknown>;
-        if (q.includes("getFoldersInFolder"))
-          return { data: { getFoldersInFolder: { folders: [] } } as T };
-        if (q.includes("createFolder"))
-          return {
-            data: {
-              createFolder: {
-                id: `f-${String(input["name"])}`,
-                name: "",
-                path: "",
-              },
-            } as T,
-          };
+        if (q.includes("ensureFolderByPath"))
+          return { data: { ensureFolderByPath: { id: "f-backups" } } as T };
         if (q.includes("initiateUpload")) {
           inputs["initiate"] = input;
           return {
@@ -382,7 +348,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
       expect(inputs["initiate"]?.["fileSize"]).toBe("5");
       expect(inputs["complete"]).toEqual({
         sessionId: "sess-1",
-        folderId: "f-laptop",
+        folderId: "f-backups",
         fileSize: "5",
       });
     } finally {
@@ -400,7 +366,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
 
   it("a failed remote listing is logged, not silently empty", async () => {
     const { host, warnings } = stubHost({
-      getFoldersInFolder: new Error(FORBIDDEN),
+      ensureFolderByPath: new Error(FORBIDDEN),
     });
     expect(await new WspaceStorageTarget(host).list("laptop")).toEqual([]);
     expect(warnings.some((w) => w.includes("(403)"))).toBe(true);
@@ -444,7 +410,7 @@ describe("WspaceStorageTarget errors (BOFF-33915)", () => {
 describe("POST /run (BOFF-33915)", () => {
   it("answers a failed backup with ok:false and the reason instead of a bare 500", async () => {
     const { createBackupRoutes } = await import("../routes.js");
-    const { host } = stubHost({ getFoldersInFolder: new Error(FORBIDDEN) });
+    const { host } = stubHost({ ensureFolderByPath: new Error(FORBIDDEN) });
     const dir = mkdtempSync(join(tmpdir(), "bk-run-"));
     try {
       const app = createBackupRoutes({
@@ -469,7 +435,7 @@ describe("POST /run (BOFF-33915)", () => {
       expect(body.ok).toBe(false);
       expect(body.backup).toBeNull();
       expect(body.error).toContain(
-        "Could not look up the backup folder 'backups': the workspace refused this agent's credentials (403)",
+        "Could not prepare the backup folder: the workspace refused this agent's credentials (403)",
       );
     } finally {
       rmSync(dir, { recursive: true, force: true });
